@@ -11044,7 +11044,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v171 · Shooting stars and coin showers";
+const GAME_VERSION = "v172 · Weather rolls through Wordsville";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -12180,6 +12180,12 @@ function loadLevel(id, spawnOverride, who) {
   if (save.daily && id === save.daily.lucky && !save.daily.luckyToast) {
     save.daily.luckyToast = true;
     setTimeout(() => toast('🍀 Lucky land today — coins here are worth double!'), 700);
+  }
+  const w = weatherOf(id);
+  if (w !== 'clear') {
+    const icon = { sunny: '☀️', cloudy: '☁️', rain: '🌧️',
+      storm: '⛈️', fog: '🌫️', windy: '💨', snow_heavy: '❄️' };
+    setTimeout(() => toast((icon[w] || '') + ' ' + weatherName(w) + ' weather in ' + (LEVELS[id] || {}).name), 900);
   }
   save.lastLevel = P.lvl; persist();
   AudioSys.setArea(LEVELS[P.lvl].theme);
@@ -18316,7 +18322,7 @@ function updateAmbient(dt) {
   if (!cfg) return;
   ambTimer -= dt;
   if (ambTimer <= 0 && G.ambient.length < 26) {
-    ambTimer = cfg.rate * (0.6 + Math.random() * 0.8);
+    ambTimer = cfg.rate * (0.6 + Math.random() * 0.8) / weatherAmbMult();
     const a = cfg.make();
     const vs = viewsHere();
     if (!vs.length) return;
@@ -18580,6 +18586,119 @@ function luckyCheck() {
   popText(P.x, P.y - 50, '✨ Lucky! +' + bonus, '#c9aef0', true);
   AudioSys.sfx('success');
   persist();
+}
+
+/* ---------------- weather ---------------- */
+/* Each land rolls its own weather once per session, seeded from the save so
+   two playthroughs look different. Weather is cosmetic: a tint over the
+   world and a tweak to the ambient particle rate. It changes every few
+   real-time minutes so the world feels alive. */
+const WEATHER_TYPES = ['clear', 'sunny', 'cloudy', 'rain', 'storm', 'fog', 'windy'];
+const WEATHER_TINT = {
+  clear:  null,
+  sunny:  { color: '#fff8e0', alpha: 0.07 },
+  cloudy: { color: '#8899aa', alpha: 0.10 },
+  rain:   { color: '#667799', alpha: 0.13 },
+  storm:  { color: '#445566', alpha: 0.18 },
+  fog:    { color: '#ccd8e4', alpha: 0.22 },
+  windy:  null,
+};
+const WEATHER_AMB_MULT = {
+  clear: 1, sunny: 0.6, cloudy: 1.2, rain: 2.5, storm: 3.5, fog: 0.4, windy: 1.8,
+};
+let weatherMap = {};
+let weatherTimer = 0;
+const WEATHER_SHIFT = 180;
+
+function rollWeather() {
+  if (!save) return;
+  const rng = mulberry32((save.seed || 0) + Math.floor(Date.now() / (WEATHER_SHIFT * 1000)));
+  const lands = ['town', 'playground', 'forest', 'peak', 'river', 'caves', 'plaza', 'home', 'library', 'vault'];
+  weatherMap = {};
+  for (const id of lands) {
+    const r = rng();
+    if (id === 'caves') { weatherMap[id] = 'clear'; continue; }
+    if (id === 'peak') { weatherMap[id] = r < 0.3 ? 'snow_heavy' : r < 0.6 ? 'windy' : 'clear'; continue; }
+    weatherMap[id] = WEATHER_TYPES[Math.floor(r * WEATHER_TYPES.length)];
+  }
+}
+
+function weatherOf(lvl) { return weatherMap[lvl] || 'clear'; }
+
+function weatherAmbMult() {
+  return WEATHER_AMB_MULT[weatherOf(G.levelId)] || 1;
+}
+
+function drawWeatherOverlay(ctx, v) {
+  const w = weatherOf(v.lvl);
+  const tint = WEATHER_TINT[w];
+  if (tint) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = tint.alpha;
+    ctx.fillStyle = tint.color;
+    ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
+    ctx.restore();
+  }
+  if (w === 'rain' || w === 'storm') {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = w === 'storm' ? 0.35 : 0.2;
+    ctx.strokeStyle = 'rgba(160,185,220,.6)';
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    const n = w === 'storm' ? 40 : 20;
+    for (let i = 0; i < n; i++) {
+      const rx = v.vpX + ((G.t * 90 + i * 37) % v.vpW);
+      const ry = ((G.t * 280 + i * 53) % BUF_H);
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 3, ry + 14); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (w === 'storm' && Math.random() < 0.003) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
+    ctx.restore();
+    shake(2);
+  }
+  if (w === 'fog') {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 0.12 + Math.sin(G.t * 0.3) * 0.04;
+    ctx.fillStyle = '#dde6ef';
+    ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
+    ctx.restore();
+  }
+  if (w === 'snow_heavy') {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = '#ffffff';
+    const n = 30;
+    for (let i = 0; i < n; i++) {
+      const sx = v.vpX + ((G.t * 15 + i * 29 + Math.sin(i * 1.3 + G.t) * 20) % v.vpW);
+      const sy = ((G.t * 40 + i * 41) % BUF_H);
+      ctx.beginPath(); ctx.arc(sx, sy, 2 + (i % 3), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function updateWeather(dt) {
+  weatherTimer -= dt;
+  if (weatherTimer <= 0) {
+    weatherTimer = 10;
+    rollWeather();
+  }
+}
+
+function weatherName(w) {
+  const names = { clear: 'Clear', sunny: 'Sunny', cloudy: 'Cloudy', rain: 'Rainy',
+    storm: 'Stormy', fog: 'Foggy', windy: 'Windy', snow_heavy: 'Blizzard' };
+  return names[w] || w;
 }
 
 /* ---------------- daily adventures ---------------- */
@@ -19334,6 +19453,7 @@ function renderWorldView(v) {
     prof('sprites', () => draws.forEach(d => d.fn()));
     prof('effects', () => drawEffects());
   }
+  drawWeatherOverlay(bctx, v);
 
   bctx.restore();
 }
@@ -21258,7 +21378,7 @@ function frameInner(ts) {
       if (G.level) updateAmbient(dt);
       if (G.state === 'play') updateCat(dt);   // Marmalade pottering about at home
     }));
-    if (G.state === 'play') updateEvents(dt);
+    if (G.state === 'play') { updateEvents(dt); updateWeather(dt); }
     if (profOn) profMark('update', performance.now() - t_update);
     if (G.state === 'play') tickAbilityCd(dt);
     // the number of players can change mid-game, and the sticks follow it
@@ -21417,6 +21537,7 @@ window.DN = {
   switchTo(slot) { doSwitch(slot || 'P'); return DN.party(); },
   pickChar(i, char) { choosePartyChar(i, char); return SLOTS().map(a => a.char); },
   surprise(type) { triggerEvent(type || pickEvent()); return type || 'random'; },
+  weather() { rollWeather(); return Object.fromEntries(Object.entries(weatherMap).map(([k, v]) => [k, weatherName(v)])); },
   solid: (c, r) => isSolid(tileAt(c, r), c, r),
   tile: (c, r) => tileAt(c, r),
   emotes: () => SLOTS().map(a => ({ char: a.char, emote: emoteOf(a) })),
