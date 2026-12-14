@@ -9740,6 +9740,8 @@ window.R3Factory = function (env) {
   }
   function syncHero(char, actor, emote) {
     const grp = heroFor(char);
+    const fpv = env.viewMode && env.viewMode() === 'fpv';
+    if (fpv && actor === P) { grp.visible = false; return; }
     const sv = getSave();
     const ud = grp.userData;
     const cat = catInArms && catInArms(actor);
@@ -10090,14 +10092,22 @@ window.R3Factory = function (env) {
   function updateCamera(cam, actor, aspect) {
     cam.aspect = aspect; cam.updateProjectionMatrix();
     const tx = U(actor.x), tz = U(actor.y);
-    const off = R.camOff || { h: 4.6, b: 5.4 };
-    const want = new THREE.Vector3(tx, off.h, tz + off.b);
-    /* A flat tenth of the way there each frame is a different speed on every
-       frame, since no two frames are the same length — so the camera crept on
-       the short ones and lurched on the long ones while the person it follows
-       walked perfectly evenly. Same easing, expressed per second. */
-    cam.position.lerp(want, 1 - Math.pow(1 - 0.12, Math.max(0, G.dt) * 60));
-    cam.lookAt(cam.position.x, 0.5, cam.position.z - 5.2);
+    const fpv = env.viewMode && env.viewMode() === 'fpv';
+    if (fpv) {
+      const headH = 1.8;
+      const bob = actor.moving ? Math.sin((actor.walk || 0) * 2) * 0.08 : 0;
+      const lookDist = 4;
+      const fDir = (actor.facing || 1);
+      const backF = actor.back ? -1 : 1;
+      const want = new THREE.Vector3(tx, headH + bob, tz);
+      cam.position.lerp(want, 1 - Math.pow(1 - 0.18, Math.max(0, G.dt) * 60));
+      cam.lookAt(cam.position.x + fDir * lookDist, headH * 0.7 + bob, cam.position.z - lookDist * backF);
+    } else {
+      const off = R.camOff || { h: 4.6, b: 5.4 };
+      const want = new THREE.Vector3(tx, off.h, tz + off.b);
+      cam.position.lerp(want, 1 - Math.pow(1 - 0.12, Math.max(0, G.dt) * 60));
+      cam.lookAt(cam.position.x, 0.5, cam.position.z - 5.2);
+    }
   }
 
   /* everything that depends on which land is on screen — run once per pane */
@@ -11044,7 +11054,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v173 · Indoor locations stay dry";
+const GAME_VERSION = "v174 · First-person view & real weather";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -11355,6 +11365,7 @@ const BASE_KEYMAP = {
   m: 'map', M: 'map',
   ';': 'map2',                      // player 2's map
   h: 'map3', H: 'map3',             // player 3's map
+  f: 'fpv', F: 'fpv',
   n: 'mute', N: 'mute',
   p: 'pause', P: 'pause',
   Escape: 'escape',
@@ -11797,6 +11808,7 @@ function onPress(k) {
     case 'map': asSlot('P', () => openMap('P')); break;
     case 'map2': if (isCoop()) asSlot('FOLLOW', () => openMap('FOLLOW')); break;
     case 'map3': if (isCoop3()) asSlot('LIMEY', () => openMap('LIMEY')); break;
+    case 'fpv': cycleFpv(); break;
     case 'pause': case 'escape': asSlot(null, () => openOverlayGlobal(openPause)); break;
   }
 }
@@ -12181,6 +12193,9 @@ function loadLevel(id, spawnOverride, who) {
     save.daily.luckyToast = true;
     setTimeout(() => toast('🍀 Lucky land today — coins here are worth double!'), 700);
   }
+  for (const lid in weatherLocked) { if (lid !== id) delete weatherLocked[lid]; }
+  weatherLocked[id] = true;
+  rollWeather();
   const w = weatherOf(id);
   if (w !== 'clear') {
     const icon = { sunny: '☀️', cloudy: '☁️', rain: '🌧️',
@@ -12473,6 +12488,8 @@ function updatePlayer(dt) {
     const ox = wx - P.x, oy = wy - (P.y - 10), d = Math.hypot(ox, oy);
     if (d > 18) { dx = ox / d; dy = oy / d; }
   }
+  dx += weatherWindDrift();
+  stickScale *= weatherSpeedMult();
   const [dash] = boostLogic(dt, !!((keys.dash || GP[0].dash) && (dx || dy)), false);
   moveActor(P, dx, dy, dash, stickScale);
   if (P.moving) { G.tutMove = (G.tutMove || 0) + 4; if (G.tutMove > 220) markTut('move'); }
@@ -16926,9 +16943,7 @@ function openPause() {
     openPause();
   };
   panelEl.querySelector('#btn-3d').onclick = () => {
-    setViewMode(VIEWMODE === 'paper' ? 'flat' : 'paper');
-    AudioSys.sfx('select');
-    toast('🎥 ' + VIEW_LABEL[VIEWMODE]);
+    cycleFpv();
     openPause();
   };
   // openable from the pause menu in every mode — in 3-player the I key
@@ -17439,11 +17454,19 @@ try {
   else if (!vm && localStorage.getItem('dn-3d') === '0') VIEWMODE = 'flat'; // honor the old toggle
 } catch (e) {}
 let VIEW3D = VIEWMODE !== 'flat';
-const VIEW_LABEL = { paper: '📄 Paper 3D', flat: '🗺️ Classic top-down' };
+const VIEW_LABEL = { paper: '📄 Paper 3D', flat: '🗺️ Classic top-down', fpv: '👁️ First person' };
+const VIEW_CYCLE = ['paper', 'flat', 'fpv'];
 function setViewMode(m) {
   VIEWMODE = m;
   VIEW3D = m !== 'flat';
   try { localStorage.setItem('dn-view', m); } catch (e) {}
+}
+function cycleFpv() {
+  const i = VIEW_CYCLE.indexOf(VIEWMODE);
+  const next = VIEW_CYCLE[(i + 1) % VIEW_CYCLE.length];
+  setViewMode(next);
+  AudioSys.sfx('select');
+  toast('🎥 ' + VIEW_LABEL[VIEWMODE]);
 }
 const K3 = 0.42;   // depth curve — how much far rows compress
 const TOPS = 0.62; // scale at the horizon (1.0 at the near edge)
@@ -18490,6 +18513,7 @@ function triggerEvent(type) {
   } else if (type === 'rainbow') {
     evtActive = { type: 'rainbow', t: 0, dur: 8,
       cx: cx, cy: v.camY + VIEW_H * 0.3 };
+    G.camRainbow = { t: 0, dur: 8, offsetY: -40 };
     toast('🌈 A rainbow appeared!');
     SLOTS().forEach(a => { if (a.lvl === P.lvl) setEmote(a, 'happy', 3); });
     AudioSys.sfx('success');
@@ -18531,6 +18555,10 @@ function updateEvents(dt) {
   if (evtActive) {
     evtActive.t += dt;
     if (evtActive.t >= evtActive.dur) evtActive = null;
+  }
+  if (G.camRainbow) {
+    G.camRainbow.t += dt;
+    if (G.camRainbow.t >= G.camRainbow.dur) G.camRainbow = null;
   }
 }
 
@@ -18606,20 +18634,34 @@ const WEATHER_TINT = {
 const WEATHER_AMB_MULT = {
   clear: 1, sunny: 0.6, cloudy: 1.2, rain: 2.5, storm: 3.5, fog: 0.4, windy: 1.8,
 };
+const WEATHER_SPEED = {
+  clear: 1, sunny: 1, cloudy: 1, rain: 0.85, storm: 0.75, fog: 1, windy: 0.95, snow_heavy: 0.7,
+};
 let weatherMap = {};
-let weatherTimer = 0;
+let weatherLocked = {};
+let weatherBlend = {};
+let weatherPrev = {};
 const WEATHER_SHIFT = 180;
+let windDir = 0;
 
 function rollWeather() {
   if (!save) return;
-  const rng = mulberry32((save.seed || 0) + Math.floor(Date.now() / (WEATHER_SHIFT * 1000)));
+  if (!windDir) windDir = ((save.seed || 7) % 2) ? 1 : -1;
+  const seed = Math.floor(Date.now() / (WEATHER_SHIFT * 1000));
+  const rng = mulberry32((save.seed || 0) + seed);
   const lands = ['town', 'playground', 'forest', 'peak', 'river', 'caves', 'plaza', 'home', 'library', 'vault'];
-  weatherMap = {};
   for (const id of lands) {
     const r = rng();
-    if (id === 'caves' || id === 'library' || id === 'vault' || id === 'home') { weatherMap[id] = 'clear'; continue; }
-    if (id === 'peak') { weatherMap[id] = r < 0.3 ? 'snow_heavy' : r < 0.6 ? 'windy' : 'clear'; continue; }
-    weatherMap[id] = WEATHER_TYPES[Math.floor(r * WEATHER_TYPES.length)];
+    if (weatherLocked[id] && weatherMap[id]) continue;
+    let next;
+    if (id === 'caves' || id === 'library' || id === 'vault' || id === 'home') { next = 'clear'; }
+    else if (id === 'peak') { next = r < 0.3 ? 'snow_heavy' : r < 0.6 ? 'windy' : 'clear'; }
+    else { next = WEATHER_TYPES[Math.floor(r * WEATHER_TYPES.length)]; }
+    if (weatherMap[id] && weatherMap[id] !== next) {
+      weatherPrev[id] = weatherMap[id];
+      weatherBlend[id] = 0;
+    }
+    weatherMap[id] = next;
   }
 }
 
@@ -18629,21 +18671,36 @@ function weatherAmbMult() {
   return WEATHER_AMB_MULT[weatherOf(G.levelId)] || 1;
 }
 
+function weatherBlendFor(lvl) {
+  return (weatherBlend[lvl] !== undefined) ? weatherBlend[lvl] : 1;
+}
 function drawWeatherOverlay(ctx, v) {
   const w = weatherOf(v.lvl);
+  const blend = weatherBlendFor(v.lvl);
   const tint = WEATHER_TINT[w];
   if (tint) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = tint.alpha;
+    ctx.globalAlpha = tint.alpha * blend;
     ctx.fillStyle = tint.color;
     ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
     ctx.restore();
   }
+  if (blend < 1 && weatherPrev[v.lvl]) {
+    const pt = WEATHER_TINT[weatherPrev[v.lvl]];
+    if (pt) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = pt.alpha * (1 - blend);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
+      ctx.restore();
+    }
+  }
   if (w === 'rain' || w === 'storm') {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = w === 'storm' ? 0.35 : 0.2;
+    ctx.globalAlpha = (w === 'storm' ? 0.35 : 0.2) * blend;
     ctx.strokeStyle = 'rgba(160,185,220,.6)';
     ctx.lineWidth = 1.5;
     ctx.lineCap = 'round';
@@ -18655,7 +18712,7 @@ function drawWeatherOverlay(ctx, v) {
     }
     ctx.restore();
   }
-  if (w === 'storm' && Math.random() < 0.003) {
+  if (w === 'storm' && blend > 0.5 && Math.random() < 0.003) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 0.5;
@@ -18667,7 +18724,7 @@ function drawWeatherOverlay(ctx, v) {
   if (w === 'fog') {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 0.12 + Math.sin(G.t * 0.3) * 0.04;
+    ctx.globalAlpha = (0.12 + Math.sin(G.t * 0.3) * 0.04) * blend;
     ctx.fillStyle = '#dde6ef';
     ctx.fillRect(v.vpX, 0, v.vpW, BUF_H);
     ctx.restore();
@@ -18675,7 +18732,7 @@ function drawWeatherOverlay(ctx, v) {
   if (w === 'snow_heavy') {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 0.6;
+    ctx.globalAlpha = 0.6 * blend;
     ctx.fillStyle = '#ffffff';
     const n = 30;
     for (let i = 0; i < n; i++) {
@@ -18687,12 +18744,29 @@ function drawWeatherOverlay(ctx, v) {
   }
 }
 
+let lastWeatherSeed = 0;
 function updateWeather(dt) {
-  weatherTimer -= dt;
-  if (weatherTimer <= 0) {
-    weatherTimer = 10;
+  const seed = Math.floor(Date.now() / (WEATHER_SHIFT * 1000));
+  if (seed !== lastWeatherSeed) {
+    lastWeatherSeed = seed;
     rollWeather();
   }
+  for (const id in weatherBlend) {
+    if (weatherBlend[id] < 1) {
+      weatherBlend[id] = Math.min(1, weatherBlend[id] + dt / 3);
+      if (weatherBlend[id] >= 1) delete weatherPrev[id];
+    }
+  }
+  if (weatherOf(G.levelId) === 'storm' && Math.random() < dt * 0.4) shake(1);
+}
+function weatherSpeedMult() {
+  return WEATHER_SPEED[weatherOf(G.levelId)] || 1;
+}
+function weatherWindDrift() {
+  const w = weatherOf(G.levelId);
+  if (w === 'windy') return windDir * 0.12;
+  if (w === 'storm') return windDir * 0.06;
+  return 0;
 }
 
 function weatherName(w) {
@@ -19622,6 +19696,7 @@ function livenUp(dt) {
 function animOf(A) { return { look: A.look, lean: A.lean }; }
 
 function drawPartyMember(ctx2, A) {
+  if (VIEWMODE === 'fpv' && A === P && !r3on()) return;
   const hat = save.wornHat[A.char];
   // a hat sits on a head, and a sat-down head is lower than a standing one
   const drop = A.sitting ? (A.char === 'limey' ? 7 : A.char === 'nina' ? 8 : 9) : 0;
@@ -21388,8 +21463,15 @@ function frameInner(ts) {
     const clampAxis = (target, world, view) =>
       world <= view ? (world - view) / 2 : Math.max(0, Math.min(world - view, target));
     const vw = isCoop3() ? (BUF_W / 3) / S : isCoop() ? (BUF_W / 2) / S : VIEW_W;
-    const t1x = clampAxis(P.x - vw / 2, G.W * TILE, vw);
-    const t1y = clampAxis(P.y - VIEW_H / 2 - 20, G.H * TILE, VIEW_H);
+    const fpvZoom = VIEWMODE === 'fpv' ? 0.35 : 1;
+    const effVw = vw * fpvZoom;
+    const t1x = clampAxis(P.x - effVw / 2, G.W * TILE, effVw);
+    let t1y = clampAxis(P.y - VIEW_H / 2 - 20, G.H * TILE, VIEW_H);
+    if (G.camRainbow) {
+      const rb = G.camRainbow, p = rb.t / rb.dur;
+      const fade = p < 0.15 ? p / 0.15 : p > 0.8 ? (1 - p) / 0.2 : 1;
+      t1y += rb.offsetY * fade;
+    }
     const camK = ease(0.12, dt);
     G.camX += (t1x - G.camX) * camK;
     G.camY += (t1y - G.camY) * camK;
@@ -21458,6 +21540,7 @@ let R3 = null;
 try {
   R3 = window.R3Factory ? window.R3Factory({
     TILE, G, P, FOLLOW, SCRIB, LIMEY, pointer,
+    viewMode: () => VIEWMODE,
     px: () => PX,
     /* the round view has spent every rung it has and is still behind */
     tooSlow: () => offerFlatView(),
@@ -21478,7 +21561,7 @@ try {
     }, npcMark,
   }) : null;
 } catch (e) { R3 = null; console.warn('R3 init failed:', e); }
-function r3on() { return !!(R3 && R3.ok && VIEWMODE === 'paper'); }
+function r3on() { return !!(R3 && R3.ok && (VIEWMODE === 'paper' || VIEWMODE === 'fpv')); }
 function setGL(on) {
   if (!glCanvas) return;
   glCanvas.style.display = on ? 'block' : 'none';
