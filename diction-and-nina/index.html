@@ -11044,7 +11044,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v172 · Weather rolls through Wordsville";
+const GAME_VERSION = "v173 · Indoor locations stay dry";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -18617,7 +18617,7 @@ function rollWeather() {
   weatherMap = {};
   for (const id of lands) {
     const r = rng();
-    if (id === 'caves') { weatherMap[id] = 'clear'; continue; }
+    if (id === 'caves' || id === 'library' || id === 'vault' || id === 'home') { weatherMap[id] = 'clear'; continue; }
     if (id === 'peak') { weatherMap[id] = r < 0.3 ? 'snow_heavy' : r < 0.6 ? 'windy' : 'clear'; continue; }
     weatherMap[id] = WEATHER_TYPES[Math.floor(r * WEATHER_TYPES.length)];
   }
@@ -21622,6 +21622,7 @@ window.DN = {
     /* where they are as well, so a test asking why somebody is not leaning
        can tell "walking north" from "walking north into a wall" */
     x: Math.round(A.x * 10) / 10, y: Math.round(A.y * 10) / 10,
+    walk: Math.round(A.walk * 1000) / 1000, back: !!A.back,
     lean: Math.round((A.lean || 0) * 10000) / 10000 })),
   // the easing curve itself, so a test can ask whether it depends on how fast
   // the machine happens to be running
