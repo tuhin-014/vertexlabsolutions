@@ -11044,7 +11044,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v170 · Three book covers fanned out on the tab";
+const GAME_VERSION = "v171 · Shooting stars and coin showers";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -13055,6 +13055,7 @@ function collectAt(c, r) {
       AudioSys.sfx('sticker');
     }
     dailyProg('coins', 1);
+    luckyCheck();
   }
   else if (ch === 's') { save.stickers++; AudioSys.sfx('sticker'); burst((c + 0.5) * TILE, (r + 0.5) * TILE, '#ff7ab8', 12); shake(4); popText((c + 0.5) * TILE, (r + 0.5) * TILE - 18, '⭐', '#ff7ab8', true); toast(`⭐ Sticker collected! (${save.stickers}/${TOTAL_STICKERS})`); }
   else if (ch === 'b') { save.bookmarks++; AudioSys.sfx('coin'); popText((c + 0.5) * TILE, (r + 0.5) * TILE - 18, `🔖 ${save.bookmarks}/3`, '#ffd12e'); toast(`🔖 Found one of Benny's bookmarks! (${save.bookmarks}/3)`); }
@@ -18390,6 +18391,15 @@ function drawAmbient() {
       bctx.globalAlpha = 0.25 + 0.75 * Math.abs(Math.sin(G.t * 1.6 + a.phase));
       bctx.shadowColor = a.color; bctx.shadowBlur = 8;
       oval(bctx, 0, 0, 3, 3, a.color);
+    } else if (a.kind === 'butterfly') {
+      bctx.rotate(a.rot);
+      const flap = Math.sin(G.t * 8 + a.phase) * 0.7;
+      bctx.scale(1, Math.cos(flap));
+      bctx.fillStyle = a.color;
+      bctx.beginPath(); bctx.ellipse(-4, 0, 5, 3.5, 0, 0, Math.PI * 2); bctx.fill();
+      bctx.beginPath(); bctx.ellipse(4, 0, 5, 3.5, 0, 0, Math.PI * 2); bctx.fill();
+      bctx.fillStyle = '#1a1a2e';
+      bctx.fillRect(-0.8, -4, 1.6, 8);
     }
     bctx.restore();
   }
@@ -18428,6 +18438,148 @@ function updateParticles(dt) {
     if (f.life <= 0) G.floats.splice(i, 1);
   }
   if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 26);
+}
+
+/* ---------------- surprise events ---------------- */
+/* Things that happen while you explore — a shooting star, a coin shower, a
+   rainbow, butterflies. They make each session feel alive and give you a
+   reason to keep walking. The timer is seeded per-session so two players
+   sitting next to each other see different things. */
+let evtTimer = 25 + Math.random() * 40;
+let evtActive = null;
+const EVT_TYPES = ['star', 'coinShower', 'rainbow', 'butterflies', 'giftDrop'];
+function pickEvent() { return EVT_TYPES[Math.floor(Math.random() * EVT_TYPES.length)]; }
+
+function triggerEvent(type) {
+  if (!save || !save.started) return;
+  const vs = viewsHere();
+  if (!vs.length) return;
+  const v = vs[0];
+  const cx = v.camX + v.vpW / S / 2, cy = v.camY + VIEW_H / 2;
+
+  if (type === 'star') {
+    evtActive = { type: 'star', t: 0, dur: 2.5,
+      x: v.camX + 60, y: v.camY + 30,
+      tx: v.camX + v.vpW / S - 60, ty: v.camY + VIEW_H - 40 };
+    toast('⭐ A shooting star!');
+    AudioSys.sfx('reveal');
+  } else if (type === 'coinShower') {
+    const n = 5 + Math.floor(Math.random() * 6);
+    for (let i = 0; i < n; i++) {
+      const delay = i * 0.15;
+      const x = cx + (Math.random() - 0.5) * 180;
+      const y = v.camY + 20 + Math.random() * 30;
+      G.particles.push({ x, y, vx: (Math.random() - 0.5) * 1.5,
+        vy: 1.5 + Math.random() * 2, life: 1.8 + delay, max: 1.8 + delay,
+        color: '#ffd12e', r: 5 + Math.random() * 3, grav: 0.04 });
+    }
+    save.coins += n;
+    burst(cx, cy - 40, '#ffd12e', 18);
+    popText(cx, cy - 60, '+' + n + ' coins!', '#ffd12e', true);
+    toast('🪙 Coin shower!');
+    AudioSys.sfx('sticker');
+    shake(3);
+    updateHud();
+    persist();
+  } else if (type === 'rainbow') {
+    evtActive = { type: 'rainbow', t: 0, dur: 8,
+      cx: cx, cy: v.camY + VIEW_H * 0.3 };
+    toast('🌈 A rainbow appeared!');
+    SLOTS().forEach(a => { if (a.lvl === P.lvl) setEmote(a, 'happy', 3); });
+    AudioSys.sfx('success');
+  } else if (type === 'butterflies') {
+    for (let i = 0; i < 12; i++) {
+      G.ambient.push({
+        kind: 'butterfly', id: ++ambId,
+        x: cx + (Math.random() - 0.5) * 200,
+        y: cy + (Math.random() - 0.5) * 100,
+        vx: (Math.random() - 0.5) * 30, vy: -8 - Math.random() * 12,
+        color: ['#f2199c', '#ffd12e', '#18cbe0', '#7fd4a8', '#c9aef0'][Math.floor(Math.random() * 5)],
+        rot: 0, vr: (Math.random() - 0.5) * 4,
+        phase: Math.random() * Math.PI * 2, life: 6 + Math.random() * 4,
+      });
+    }
+    toast('🦋 Butterflies!');
+  } else if (type === 'giftDrop') {
+    const bonus = 3 + Math.floor(Math.random() * 8);
+    save.coins += bonus;
+    burst(P.x, P.y - 40, '#ff7ab8', 16);
+    burst(P.x, P.y - 40, '#ffd12e', 10);
+    popText(P.x, P.y - 60, '🎁 +' + bonus, '#ff7ab8', true);
+    toast('🎁 A mystery gift landed near you!');
+    AudioSys.sfx('sticker');
+    shake(4);
+    SLOTS().forEach(a => { if (a.lvl === P.lvl) setEmote(a, 'happy', 2); });
+    updateHud();
+    persist();
+  }
+}
+
+function updateEvents(dt) {
+  if (!save || !save.started || worldFrozen()) return;
+  evtTimer -= dt;
+  if (evtTimer <= 0) {
+    evtTimer = 45 + Math.random() * 90;
+    triggerEvent(pickEvent());
+  }
+  if (evtActive) {
+    evtActive.t += dt;
+    if (evtActive.t >= evtActive.dur) evtActive = null;
+  }
+}
+
+function drawEventOverlay(ctx, v) {
+  if (!evtActive) return;
+  const e = evtActive, p = e.t / e.dur;
+  if (e.type === 'star') {
+    const x = e.x + (e.tx - e.x) * p;
+    const y = e.y + (e.ty - e.y) * p - Math.sin(p * Math.PI) * 50;
+    ctx.save();
+    ctx.globalAlpha = 1 - p * p;
+    ctx.fillStyle = '#fffde0';
+    ctx.beginPath(); ctx.arc(x - v.camX, y - v.camY, 4, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + e.t * 3;
+      ctx.fillStyle = '#ffd12e';
+      ctx.globalAlpha = (1 - p) * 0.6;
+      ctx.beginPath(); ctx.arc(x - v.camX + Math.cos(a) * 8, y - v.camY + Math.sin(a) * 8, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = 1; i <= 6; i++) {
+      const tp = Math.max(0, p - i * 0.03);
+      const tx = e.x + (e.tx - e.x) * tp;
+      const ty = e.y + (e.ty - e.y) * tp - Math.sin(tp * Math.PI) * 50;
+      ctx.globalAlpha = (1 - p) * (0.5 - i * 0.07);
+      ctx.fillStyle = '#ffd12e';
+      ctx.beginPath(); ctx.arc(tx - v.camX, ty - v.camY, 3 - i * 0.3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  } else if (e.type === 'rainbow') {
+    ctx.save();
+    const fade = p < 0.15 ? p / 0.15 : p > 0.8 ? (1 - p) / 0.2 : 1;
+    ctx.globalAlpha = 0.35 * fade;
+    const rcx = e.cx - v.camX, rcy = e.cy - v.camY;
+    const colors = ['#e0392f', '#f28a1c', '#f2d016', '#3fbf3f', '#2f8fe8', '#7a4fd0'];
+    for (let i = 0; i < 6; i++) {
+      ctx.strokeStyle = colors[i];
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(rcx, rcy + 60, 90 - i * 7, Math.PI, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/* Lucky finds: when you pick up a coin there is a small chance of a bonus. */
+let luckyWindow = 0;
+function luckyCheck() {
+  if (Math.random() > 0.06) return;
+  const bonus = 2 + Math.floor(Math.random() * 5);
+  save.coins += bonus;
+  burst(P.x, P.y - 30, '#c9aef0', 10);
+  popText(P.x, P.y - 50, '✨ Lucky! +' + bonus, '#c9aef0', true);
+  AudioSys.sfx('success');
+  persist();
 }
 
 /* ---------------- daily adventures ---------------- */
@@ -19148,6 +19300,7 @@ function renderWorldView(v) {
     bctx.globalAlpha = 1;
     // ambient drift (leaves / snow / fireflies / confetti) within this view
     drawAmbient();
+    drawEventOverlay(bctx, v);
   };
 
   if (is3d) {
@@ -21105,6 +21258,7 @@ function frameInner(ts) {
       if (G.level) updateAmbient(dt);
       if (G.state === 'play') updateCat(dt);   // Marmalade pottering about at home
     }));
+    if (G.state === 'play') updateEvents(dt);
     if (profOn) profMark('update', performance.now() - t_update);
     if (G.state === 'play') tickAbilityCd(dt);
     // the number of players can change mid-game, and the sticks follow it
@@ -21262,6 +21416,7 @@ window.DN = {
                          L: [Math.round(LIMEY.x), Math.round(LIMEY.y)] } }),
   switchTo(slot) { doSwitch(slot || 'P'); return DN.party(); },
   pickChar(i, char) { choosePartyChar(i, char); return SLOTS().map(a => a.char); },
+  surprise(type) { triggerEvent(type || pickEvent()); return type || 'random'; },
   solid: (c, r) => isSolid(tileAt(c, r), c, r),
   tile: (c, r) => tileAt(c, r),
   emotes: () => SLOTS().map(a => ({ char: a.char, emote: emoteOf(a) })),
