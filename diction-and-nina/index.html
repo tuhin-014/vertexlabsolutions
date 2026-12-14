@@ -12488,8 +12488,7 @@ function updatePlayer(dt) {
     const ox = wx - P.x, oy = wy - (P.y - 10), d = Math.hypot(ox, oy);
     if (d > 18) { dx = ox / d; dy = oy / d; }
   }
-  dx += weatherWindDrift();
-  stickScale *= weatherSpeedMult();
+  if (dx || dy) { dx += weatherWindDrift(); stickScale *= weatherSpeedMult(); }
   const [dash] = boostLogic(dt, !!((keys.dash || GP[0].dash) && (dx || dy)), false);
   moveActor(P, dx, dy, dash, stickScale);
   if (P.moving) { G.tutMove = (G.tutMove || 0) + 4; if (G.tutMove > 220) markTut('move'); }
