@@ -11056,7 +11056,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v176 · Mouse-look in first person";
+const GAME_VERSION = "v177 · Smooth FPV mouse-look";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -11707,7 +11707,7 @@ function titleRowAt(e) {
   return -1;
 }
 canvas.addEventListener('pointermove', (e) => {
-  if (VIEWMODE === 'fpv' && G.state === 'play' && pointer.active) {
+  if (VIEWMODE === 'fpv' && G.state === 'play' && !dlgActive() && !overlayOpen()) {
     const sens = 0.003;
     fpvYaw += (e.movementX || 0) * sens;
     fpvPitch = Math.max(-1.1, Math.min(0.8, fpvPitch - (e.movementY || 0) * sens));
@@ -12490,8 +12490,8 @@ function updatePlayer(dt) {
   let stickScale = 1;
   const st = stickVec(0);
   if (!dx && !dy && st) { dx = st.dx; dy = st.dy; stickScale = stickScaleOf(0); }
-  // hold-pointer steering (analog)
-  if (!dx && !dy && pointer.active) {
+  // hold-pointer steering (analog) — disabled in FPV where the mouse controls the camera
+  if (!dx && !dy && pointer.active && VIEWMODE !== 'fpv') {
     const [wx, wy] = pointerWorldSolo();
     const ox = wx - P.x, oy = wy - (P.y - 10), d = Math.hypot(ox, oy);
     if (d > 18) { dx = ox / d; dy = oy / d; }
