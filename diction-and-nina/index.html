@@ -10096,12 +10096,14 @@ window.R3Factory = function (env) {
     if (fpv) {
       const headH = 2.0;
       const bob = actor.moving ? Math.sin((actor.walk || 0) * 2) * 0.06 : 0;
-      const fDir = (actor.facing || 1);
-      const backF = actor.back ? -1 : 1;
-      const fwd = 1.2;
-      const want = new THREE.Vector3(tx + fDir * fwd, headH + bob, tz - fwd * backF);
+      const look = env.fpvLook ? env.fpvLook() : { yaw: 0, pitch: 0 };
+      const yaw = look.yaw, pitch = look.pitch;
+      const want = new THREE.Vector3(tx, headH + bob, tz);
       cam.position.lerp(want, 1 - Math.pow(1 - 0.22, Math.max(0, G.dt) * 60));
-      cam.lookAt(cam.position.x + fDir * 6, headH * 0.5 + bob, cam.position.z - 6 * backF);
+      const lookX = cam.position.x + Math.sin(yaw) * 6;
+      const lookZ = cam.position.z - Math.cos(yaw) * 6;
+      const lookY = cam.position.y + Math.sin(pitch) * 6;
+      cam.lookAt(lookX, lookY, lookZ);
     } else {
       const off = R.camOff || { h: 4.6, b: 5.4 };
       const want = new THREE.Vector3(tx, off.h, tz + off.b);
@@ -11054,7 +11056,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v175 · See through their eyes";
+const GAME_VERSION = "v176 · Mouse-look in first person";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -11705,6 +11707,12 @@ function titleRowAt(e) {
   return -1;
 }
 canvas.addEventListener('pointermove', (e) => {
+  if (VIEWMODE === 'fpv' && G.state === 'play' && pointer.active) {
+    const sens = 0.003;
+    fpvYaw += (e.movementX || 0) * sens;
+    fpvPitch = Math.max(-1.1, Math.min(0.8, fpvPitch - (e.movementY || 0) * sens));
+    return;
+  }
   if (G.state === 'title') {
     const row = titleRowAt(e);
     if (row !== -1 && row !== G.titleSel) { G.titleSel = row; AudioSys.sfx('select'); }
@@ -17455,9 +17463,11 @@ try {
 let VIEW3D = VIEWMODE !== 'flat';
 const VIEW_LABEL = { paper: '📄 Paper 3D', flat: '🗺️ Classic top-down', fpv: '👁️ First person' };
 const VIEW_CYCLE = ['paper', 'flat', 'fpv'];
+let fpvYaw = 0, fpvPitch = 0;
 function setViewMode(m) {
   VIEWMODE = m;
   VIEW3D = m !== 'flat';
+  if (m !== 'fpv') { fpvYaw = 0; fpvPitch = 0; }
   try { localStorage.setItem('dn-view', m); } catch (e) {}
 }
 function cycleFpv() {
@@ -21540,6 +21550,7 @@ try {
   R3 = window.R3Factory ? window.R3Factory({
     TILE, G, P, FOLLOW, SCRIB, LIMEY, pointer,
     viewMode: () => VIEWMODE,
+    fpvLook: () => ({ yaw: fpvYaw, pitch: fpvPitch }),
     px: () => PX,
     /* the round view has spent every rung it has and is still behind */
     tooSlow: () => offerFlatView(),
