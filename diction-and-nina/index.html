@@ -1945,7 +1945,7 @@ const RIDDLES = [
     a: ['A book', 'A tree', 'A turtle'], correct: 0 },
   { q: 'I begin every sentence and stand tall at the front. Small words fear me. What am I?',
     a: ['A period', 'A capital letter', 'A question mark'], correct: 1 },
-  { q: 'The more of me you take away from a story, the shorter it gets — but take away ALL of me and nothing is left. What am I?',
+  { q: 'I fill every sentence and give every story its meaning. Take one of me away and the sentence changes — take ALL of me away and only blank pages remain. What am I?',
     a: ['Pictures', 'Pages', 'Words'], correct: 2 },
 ];
 
@@ -5167,11 +5167,14 @@ function drawItem(ctx, ch, sx, sy, t, letter) {
       ctx.restore();
       break;
     }
-    case 'W': { // word scrap letter
+    case 'W': { // word scrap — mystery scroll (the word reveals progressively on pickup)
       ctx.save(); ctx.translate(cx, bobY); ctx.rotate(Math.sin(t * 2 + sx) * 0.12);
+      const glow = 0.5 + 0.5 * Math.sin(t * 3 + sx);
+      ctx.shadowColor = '#a87cff'; ctx.shadowBlur = 8 + glow * 6;
       shape(ctx, '#fffcf2', () => rr(ctx, -11, -12, 22, 24, 4));
-      ctx.fillStyle = '#5b3fa8'; ctx.font = 'bold 16px "Comic Sans MS","Chalkboard SE","Trebuchet MS",sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(letter || '?', 0, 6);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#5b3fa8'; ctx.font = 'bold 18px "Comic Sans MS","Chalkboard SE","Trebuchet MS",sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('?', 0, 7);
       ctx.restore();
       break;
     }
@@ -10098,7 +10101,8 @@ window.R3Factory = function (env) {
       const bob = actor.moving ? Math.sin((actor.walk || 0) * 2) * 0.06 : 0;
       const look = env.fpvLook ? env.fpvLook() : { yaw: 0, pitch: 0 };
       const yaw = look.yaw, pitch = look.pitch;
-      const want = new THREE.Vector3(tx, headH + bob, tz);
+      const fwd = 0.35;
+      const want = new THREE.Vector3(tx + Math.sin(yaw) * fwd, headH + bob, tz - Math.cos(yaw) * fwd);
       cam.position.lerp(want, 1 - Math.pow(1 - 0.22, Math.max(0, G.dt) * 60));
       const lookX = cam.position.x + Math.sin(yaw) * 6;
       const lookZ = cam.position.z - Math.cos(yaw) * 6;
@@ -11056,7 +11060,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v177 · Smooth FPV mouse-look";
+const GAME_VERSION = "v179 · FPV bug fixes";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -11693,6 +11697,7 @@ canvas.addEventListener('pointerdown', (e) => {
   pointer.downAt = G.t;
   pointer.movedFar = false;
   pointer.sx = e.clientX; pointer.sy = e.clientY;
+  if (e.pointerType === 'touch') { pointer.lastTX = e.clientX; pointer.lastTY = e.clientY; }
 });
 function titleRowAt(e) {
   const rect = canvas.getBoundingClientRect();
@@ -11709,8 +11714,17 @@ function titleRowAt(e) {
 canvas.addEventListener('pointermove', (e) => {
   if (VIEWMODE === 'fpv' && G.state === 'play' && !dlgActive() && !overlayOpen()) {
     const sens = 0.003;
-    fpvYaw += (e.movementX || 0) * sens;
-    fpvPitch = Math.max(-1.1, Math.min(0.8, fpvPitch - (e.movementY || 0) * sens));
+    const mx = e.movementX || 0, my = e.movementY || 0;
+    if (mx || my) {
+      fpvYaw += mx * sens;
+      fpvPitch = Math.max(-1.1, Math.min(0.8, fpvPitch - my * sens));
+    } else if (e.pointerType === 'touch' && pointer.active) {
+      const tdx = e.clientX - (pointer.lastTX || e.clientX);
+      const tdy = e.clientY - (pointer.lastTY || e.clientY);
+      fpvYaw += tdx * sens * 1.5;
+      fpvPitch = Math.max(-1.1, Math.min(0.8, fpvPitch - tdy * sens * 1.5));
+    }
+    if (e.pointerType === 'touch') { pointer.lastTX = e.clientX; pointer.lastTY = e.clientY; }
     return;
   }
   if (G.state === 'title') {
@@ -11816,7 +11830,7 @@ function onPress(k) {
     case 'map': asSlot('P', () => openMap('P')); break;
     case 'map2': if (isCoop()) asSlot('FOLLOW', () => openMap('FOLLOW')); break;
     case 'map3': if (isCoop3()) asSlot('LIMEY', () => openMap('LIMEY')); break;
-    case 'fpv': cycleFpv(); break;
+    case 'fpv': if (!dlgActive() && !overlayOpen() && !cardViewOpen()) cycleFpv(); break;
     case 'pause': case 'escape': asSlot(null, () => openOverlayGlobal(openPause)); break;
   }
 }
@@ -13100,7 +13114,7 @@ function collectAt(c, r) {
       AudioSys.sfx('success');
       toast(`🔤 You spelled ${word}! +8 coins`);
     } else {
-      toast(`🔤 Word Scrap! ${word.slice(0, n)}${'·'.repeat(word.length - n)} (${n}/${word.length})`);
+      toast(`🔤 Word Scrap! Letter revealed: ${word[n - 1]}  → ${word.slice(0, n)}${'·'.repeat(word.length - n)} (${n}/${word.length})`);
     }
   }
   persist(); updateHud();
@@ -13857,7 +13871,7 @@ function talkTo(id) {
           { who: 'lexi', text: 'Exactly. Without them, our world loses its color and joy, page by page. The three of you are our best hope.' },
           { who: 'diction', text: 'We will find every last one. I can sense hidden things with Word Wisdom…' },
           { who: 'nina', text: '…and nothing stays hidden from my Sketch Vision! Let\'s go, big brother!' },
-          { who: 'limey', text: 'And I can do a rainbow! That helps. That DEFINITLY helps.' },
+          { who: 'limey', text: 'And I can do a rainbow! That helps. That DEFINITELY helps.' },
           { who: 'lexi', text: 'Storybook Forest is open to you now. Find pages to unlock the paths beyond — check your map (M) and quest log (Q). Good luck, you three!' },
         ], () => queueUnlockMovie('forest'));
       } else if (save.pages >= TOTAL_PAGES) {
@@ -14275,6 +14289,7 @@ function openOverlay(html, owner) {
   G.bookNav = null; G.onOverlayClose = null;
   uiOwner = owner || actingSlot || null;
   panelEl.innerHTML = iconize(html); overlayEl.classList.remove('hidden');
+  panelEl.scrollTop = 0;
   padReset();
   placePanel();
 }
@@ -14291,6 +14306,7 @@ function closeOverlay() {
   placePanel();
   if (G.uiTimer) { clearInterval(G.uiTimer); G.uiTimer = null; }
   if (done) done();
+  flushToasts();
 }
 overlayEl.addEventListener('click', (e) => { if (e.target === overlayEl) closeOverlay(); });
 
@@ -15110,7 +15126,7 @@ function speedReport() {
   return [
     'Diction & Nina — speed check',
     GAME_VERSION,
-    `picture: ${VIEWMODE === 'paper' ? 'round (3D)' : 'flat (2D)'}`,
+    `picture: ${VIEWMODE === 'fpv' ? 'first person (3D)' : VIEWMODE === 'paper' ? 'round (3D)' : 'flat (2D)'}`,
     `frames a second: ${f.now} now, worst ${f.low || '—'} while playing`,
     `window: ${window.innerWidth}x${window.innerHeight} at ${window.devicePixelRatio || 1}`
       + ` device pixel${(window.devicePixelRatio || 1) === 1 ? '' : 's'} per CSS pixel`,
@@ -15142,9 +15158,9 @@ function speedCheckPanel() {
     const f = DN.fps();
     const verdict = f.now >= 50 ? '✅ This is running smoothly.'
       : f.now >= 30 ? '🙂 Playable, but not smooth.'
-      : '🐢 This is slow. ' + (VIEWMODE === 'paper'
-        ? 'The <b>flat view</b> is much lighter on a machine like this — worth trying it from the Display box in the pause menu.'
-        : 'The flat view is already on, which is the lighter of the two.');
+      : '🐢 This is slow. ' + (VIEWMODE === 'paper' || VIEWMODE === 'fpv'
+        ? 'The <b>Classic top-down</b> view is much lighter on a machine like this — worth trying it from the Display box in the pause menu.'
+        : 'The Classic top-down view is already on, which is the lighter of the two.');
     openOverlay(`<h2>🐢 Speed check</h2>
       <p style="font-size:1.3em;margin:4px 0"><b>${f.now} frames a second</b>${f.low ? ` · worst ${f.low}` : ''}</p>
       <p>${verdict}</p>
@@ -15152,11 +15168,11 @@ function speedCheckPanel() {
         exactly what this machine is doing, which is otherwise guesswork.</small></p>
       <textarea class="net-code" id="speed-rep" readonly rows="12">${speedReport()}</textarea>
       <button class="big-btn" data-copy="speed-rep">Copy this report</button>
-      <button class="big-btn secondary" id="speed-flat">🎥 Switch to the ${VIEWMODE === 'paper' ? 'flat' : 'round'} view</button>
+      <button class="big-btn secondary" id="speed-flat">🎥 Switch to ${VIEWMODE === 'flat' ? 'Paper 3D' : 'Classic top-down'}</button>
       <button class="big-btn secondary" id="speed-back">Back</button>`);
     netHookCopy();
     panelEl.querySelector('#speed-flat').onclick = () => {
-      setViewMode(VIEWMODE === 'paper' ? 'flat' : 'paper');
+      setViewMode(VIEWMODE === 'flat' ? 'paper' : 'flat');
       AudioSys.sfx('select');
       speedCheckPanel();
     };
@@ -15608,7 +15624,7 @@ function showCard(id, isNew) {
   G.card = { id, t: 0, isNew: !!isNew, idx: CARD_IDS.indexOf(id) };
   AudioSys.sfx(isNew ? 'sticker' : 'select');
 }
-function closeCard() { G.card = null; }
+function closeCard() { G.card = null; flushToasts(); }
 /* left/right leaf through the cards you already own */
 function flipCard(dir) {
   const owned = CARD_IDS.filter(hasCard);
@@ -15626,7 +15642,8 @@ function pumpCardQueue() {
 }
 
 function drawCardOverlay(dt) {
-  if (!G.card) return;
+  if (!G.card) { if (G._cardHidHud) { showHud(); G._cardHidHud = false; } return; }
+  if (!G._cardHidHud) { hideHud(); G._cardHidHud = true; }
   const cd = G.card;
   cd.t = Math.min(1.6, cd.t + dt);
   const e = Math.min(1, cd.t / 0.42);
@@ -16479,7 +16496,7 @@ function questRows() {
     ['🔖 Benny\'s Lucky Bookmarks', `Find 3 lost bookmarks (${save.bookmarks}/3) and return them`, F.bennyDone],
     ['⚙️ Penny\'s Spare Parts', `Bring Penny 3 gears (${save.gears}/3)`, F.pennyDone],
     ['🌳 Oakley\'s Lore Stones', `Decode 3 lore stones with Word Wisdom (${save.lore}/3), then tell Oakley`, F.oakleyDone],
-    ['🦉 Webster\'s Riddles', `Answer all ${RIDDLES.length} riddles (${save.riddles}/${RIDDLES.length})`, F.websterDone],
+    ['🦉 Webster\'s Riddles', save.riddles >= RIDDLES.length && !F.websterDone ? 'Return to Webster in the Library to claim your reward!' : `Answer all ${RIDDLES.length} riddles (${save.riddles}/${RIDDLES.length})`, F.websterDone],
     ['🏔️ Rocky\'s Summit Sprint', 'Beat the trail time trial on Puzzle Peak', F.rockyDone],
     ['🌊 Ripple\'s River Race', 'Win the race on Rhyme River', F.rippleDone],
     ['🏴‍☠️ Captain Comma\'s Treasure', `Dig up 3 buried chests with Sketch Vision (${save.treasures}/3)`, F.commaDone],
@@ -17468,11 +17485,20 @@ function setViewMode(m) {
   VIEWMODE = m;
   VIEW3D = m !== 'flat';
   if (m !== 'fpv') { fpvYaw = 0; fpvPitch = 0; }
-  try { localStorage.setItem('dn-view', m); } catch (e) {}
+  try { localStorage.setItem('dn-view', m === 'fpv' ? 'paper' : m); } catch (e) {}
 }
+function fpvAvailable() { return !!(R3 && R3.ok); }
 function cycleFpv() {
   const i = VIEW_CYCLE.indexOf(VIEWMODE);
-  const next = VIEW_CYCLE[(i + 1) % VIEW_CYCLE.length];
+  let next = VIEW_CYCLE[(i + 1) % VIEW_CYCLE.length];
+  if (next === 'fpv' && !fpvAvailable()) {
+    toast('👁️ First person needs 3D — not available here');
+    next = VIEW_CYCLE[(i + 2) % VIEW_CYCLE.length];
+  }
+  if (next === 'fpv' && (isCoop() || isCoop3())) {
+    toast('👁️ First person is solo only');
+    next = VIEW_CYCLE[(i + 2) % VIEW_CYCLE.length];
+  }
   setViewMode(next);
   AudioSys.sfx('select');
   toast('🎥 ' + VIEW_LABEL[VIEWMODE]);
@@ -18926,6 +18952,10 @@ function markTut(id) {
   if (!tutActive() || tutDone[id]) return;
   tutDone[id] = true;
   AudioSys.sfx('sticker');
+  updateTutorialBanner();
+  const el = document.getElementById('tutorial');
+  el.style.transition = 'none'; el.style.transform = 'translateX(-50%) scale(1.12)';
+  requestAnimationFrame(() => { el.style.transition = 'transform .3s ease'; el.style.transform = 'translateX(-50%) scale(1)'; });
   if (tutSteps().every(s => tutDone[s.id])) {
     save.flags.tutorialDone = true; persist();
     toast('🎓 Tutorial complete — the adventure is yours!');
@@ -19048,11 +19078,11 @@ let toastTimer = null;
    a desk machine and a school Chromebook, and the Chromebook should hear it. */
 let flatOffered = false;
 function offerFlatView() {
-  if (flatOffered || VIEWMODE !== 'paper') return false;
+  if (flatOffered || (VIEWMODE !== 'paper' && VIEWMODE !== 'fpv')) return false;
   flatOffered = true;
   toast(softGL()
     ? '🐢 This browser is drawing without the graphics card — see ⚙️ Menu → Speed check'
-    : '🐢 Still slow? Try ⚙️ Menu → Flat view — it is much lighter');
+    : '🐢 Still slow? Try ⚙️ Menu → Classic top-down — it is much lighter');
   return true;
 }
 /* Whether the round view is being drawn by the graphics card or by the
@@ -19072,19 +19102,25 @@ function softGL() {
 }
 let softOffered = false;
 function offerHardware() {
-  if (softOffered || VIEWMODE !== 'paper' || !softGL()) return false;
+  if (softOffered || (VIEWMODE !== 'paper' && VIEWMODE !== 'fpv') || !softGL()) return false;
   softOffered = true;
   /* Short, because a toast is gone in under three seconds. The part worth
      reading slowly is on the speed check, which this points at. */
   toast('🐢 Drawing without the graphics card — see ⚙️ Menu → Speed check');
   return true;
 }
+const toastQueue = [];
 function toast(msg) {
+  if (cardViewOpen() || overlayOpen()) { toastQueue.push(msg); return; }
   const el = document.getElementById('toast');
   el.innerHTML = iconize(msg);
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+function flushToasts() {
+  if (cardViewOpen() || overlayOpen() || !toastQueue.length) return;
+  toast(toastQueue.shift());
 }
 /* The rack of buttons runs down the left of the picture, and the left of the
    picture is somewhere you can walk. Stand there and you were reading yourself
@@ -21155,14 +21191,18 @@ function renderTitle() {
   bctx.fillStyle = '#7cc95e'; bctx.fillRect(0, 148, W, 6);
   bctx.fillStyle = '#b98a56'; bctx.fillRect(0, 154, W, 26);
 
-  // floating golden pages
+  // floating golden pages — behind the title, clipped so they don't overlap menu
+  bctx.save();
+  bctx.beginPath(); bctx.rect(0, 0, W, 90); bctx.clip();
   for (let i = 0; i < 5; i++) {
     const fx = (i * 90 + G.t * 12) % (W + 30) - 15;
     const fy = 26 + (i % 3) * 18 + Math.sin(G.t * 1.6 + i) * 5;
     bctx.save(); bctx.translate(fx, fy); bctx.scale(0.42, 0.42);
+    bctx.globalAlpha = 0.55;
     drawItem(bctx, '*', -20, -20, G.t + i);
     bctx.restore();
   }
+  bctx.restore();
 
   // heroes + scribble
   bctx.save(); bctx.translate(56, 152); bctx.scale(0.62, 0.62);
@@ -21355,7 +21395,7 @@ function showCrash(msg) {
   /* One is a hiccup. Every frame is the game being over, and saying "a
      hiccup" about that is worse than saying nothing. */
   el.textContent = G.crashes > 20
-    ? `🛠️ The game has stopped (${G.crashes} errors): ${msg} — reload the page, or try ⚙️ Menu → Flat view`
+    ? `🛠️ The game has stopped (${G.crashes} errors): ${msg} — reload the page, or try ⚙️ Menu → Classic top-down`
     : '🛠️ Oops, a hiccup: ' + msg;
 }
 window.addEventListener('error', (ev) => showCrash(ev.message || 'unknown error'));
@@ -21472,7 +21512,7 @@ function frameInner(ts) {
     const clampAxis = (target, world, view) =>
       world <= view ? (world - view) / 2 : Math.max(0, Math.min(world - view, target));
     const vw = isCoop3() ? (BUF_W / 3) / S : isCoop() ? (BUF_W / 2) / S : VIEW_W;
-    const fpvZoom = VIEWMODE === 'fpv' ? 0.35 : 1;
+    const fpvZoom = (VIEWMODE === 'fpv' && r3on()) ? 0.35 : 1;
     const effVw = vw * fpvZoom;
     const t1x = clampAxis(P.x - effVw / 2, G.W * TILE, effVw);
     let t1y = clampAxis(P.y - VIEW_H / 2 - 20, G.H * TILE, VIEW_H);
