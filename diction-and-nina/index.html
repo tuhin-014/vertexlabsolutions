@@ -8446,6 +8446,24 @@ window.R3Factory = function (env) {
     return g;
   }
 
+  function mdlScribble() {
+    const S = MS, g = new THREE.Group();
+    const INK = '#262626', R = 22 * S;
+    const blob = new THREE.Mesh(new THREE.SphereGeometry(R, 28, 22), M(INK));
+    blob.position.y = 22 * S; blob.scale.set(1.08, 1.0, 0.92); g.add(blob);
+    [[-22, -8, 5.5], [22, -12, 5], [-14, -40, 5], [16, -38, 6], [0, 2, 6]].forEach(([px, py, r]) => {
+      const d = new THREE.Mesh(new THREE.SphereGeometry(r * S, 14, 12), M(INK));
+      d.position.set(px * S, -py * S, 0); d.scale.set(1, 1, 0.8); g.add(d);
+    });
+    for (const side of [-1, 1]) {
+      const eye = vPill(6 * S * 2, 3.6 * S);
+      eye.position.set(side * 7 * S, 24 * S, R * 0.85); g.add(eye);
+    }
+    limbMdl(g, -10 * S, 8 * S, -16 * S, 2 * S, 3 * S, INK);
+    limbMdl(g, 10 * S, 8 * S, 16 * S, 2 * S, 3 * S, INK);
+    return g;
+  }
+
   /* The rest of the cast, modelled in the same idiom as the family — most of
      them are book / stationery folk, so each is a tall rounded "cover" body
      with a face on the front, capsule limbs, and whatever cap / glasses /
@@ -8552,7 +8570,10 @@ window.R3Factory = function (env) {
       }
       case 'comma': {   // round blue comma with a cap and eyepatch
         cover(34, 34, -45, '#3f9bee', 16);
-        blob(-22, -16, 7, '#3f9bee', [1, 1.2, 0.7]);                 // the tail
+        const ctail = new THREE.Mesh(new THREE.CylinderGeometry(5 * S, 2 * S, 30 * S, 8), M('#3f9bee'));
+        ctail.position.set(-18 * S, 25 * S, 0); ctail.rotation.z = 0.6; g.add(ctail);
+        const ctip = new THREE.Mesh(new THREE.SphereGeometry(4 * S, 8, 6), M('#3f9bee'));
+        ctip.position.set(-30 * S, 12 * S, 0); g.add(ctip);
         patch(32, 16, 0, -27, '#243b52', 4);                         // peaked cap band
         patch(3, 12, -15, -27, '#ffd12e', 1); patch(3, 12, 12, -27, '#ffd12e', 1);
         darkEye(-7, -47, 4.2);
@@ -8563,6 +8584,10 @@ window.R3Factory = function (env) {
       }
       case 'oakley': {   // brown trunk with a leafy crown
         cover(36, 74, -37, '#8a5a2a', 6);
+        const bark1 = new THREE.Mesh(new THREE.BoxGeometry(1.5 * S, 40 * S, 0.02), M('#6e4520'));
+        bark1.position.set(-8 * S, 40 * S, FZ + 0.02); g.add(bark1);
+        const bark2 = new THREE.Mesh(new THREE.BoxGeometry(1.5 * S, 35 * S, 0.02), M('#6e4520'));
+        bark2.position.set(8 * S, 38 * S, FZ + 0.02); g.add(bark2);
         [[-20, -86, 20], [20, -86, 20], [0, -100, 24], [0, -80, 22]].forEach(([x, py, r]) => {
           const leaf = new THREE.Mesh(new THREE.SphereGeometry(r * S, 12, 10), M('#3aa02c'));
           leaf.position.set(x * S, -py * S, 0); g.add(leaf);
@@ -8582,6 +8607,10 @@ window.R3Factory = function (env) {
       case 'ripple': {   // tan swimmer with goggles and shorts
         cover(28, 44, -30, '#a5703c', 12);
         patch(28, 20, 0, -24, '#2f6fd4', 4);                         // shorts
+        const rHL = new THREE.Mesh(new THREE.BoxGeometry(28 * S, 1.5 * S, 0.02), M('#1d4f9e'));
+        rHL.position.set(0, 27 * S, FZ + 0.03); g.add(rHL);
+        const rVL = new THREE.Mesh(new THREE.BoxGeometry(1.5 * S, 20 * S, 0.02), M('#1d4f9e'));
+        rVL.position.set(0, 24 * S, FZ + 0.03); g.add(rVL);
         glasses(-54, 0xbfe8f5, '#e07818');
         darkEye(-6, -42, 3); darkEye(6, -42, 3);
         arms('#a5703c', 28, 16, 14, 18); legs('#2f6fd4', 6);
@@ -8591,8 +8620,18 @@ window.R3Factory = function (env) {
         cover(40, 50, -35, '#a3273a', 5);
         patch(3, 50, -14, -35, '#7d1c2c', 1);                        // spine line
         whiteEye(-7, -46, 6.5); whiteEye(8, -46, 6.5);
+        for (const cs of [-1, 1]) {
+          const collar = new THREE.Mesh(new THREE.SphereGeometry(7 * S, 10, 8), M('#f5f2e8'));
+          collar.scale.set(1, 0.5, 0.5);
+          collar.position.set(cs * 6 * S, 35 * S, FZ + 0.02);
+          collar.rotation.z = cs * 0.25; g.add(collar);
+        }
         blob(-5, -27, 5, '#e02a2a', [1, 0.7, 0.6]); blob(5, -27, 5, '#e02a2a', [1, 0.7, 0.6]); // bowtie
         gradCap('#1d1d1d', '#e02a2a', -64);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.5 * S, 1.5 * S, 68 * S, 6), M('#8a5a2a'));
+        pole.position.set(-27 * S, 36 * S, 0); g.add(pole);
+        const pBall = new THREE.Mesh(new THREE.SphereGeometry(4 * S, 8, 6), M(0xffffff));
+        pBall.position.set(-26 * S, 22 * S, 0); g.add(pBall);
         arms('#a3273a', 36, 22, 20, 26); legs('#7d1c2c');
         break;
       }
@@ -8603,7 +8642,14 @@ window.R3Factory = function (env) {
 
   /* model registry: built once, parked off-screen, shown only in FPV */
   const MODELS = {};
-  const MDL_BUILD = { diction: mdlDiction, nina: mdlNina, limey: mdlLimey };
+  const MDL_BUILD = {
+    diction: mdlDiction, nina: mdlNina, limey: mdlLimey, scribble: mdlScribble,
+    webster: () => mdlNPC('webster'), lexi: () => mdlNPC('lexi'),
+    benny: () => mdlNPC('benny'), penny: () => mdlNPC('penny'),
+    comma: () => mdlNPC('comma'), oakley: () => mdlNPC('oakley'),
+    rocky: () => mdlNPC('rocky'), ripple: () => mdlNPC('ripple'),
+    paragraph: () => mdlNPC('paragraph')
+  };
   function charModel(name, builder) {
     if (!MODELS[name]) {
       const m = (builder || MDL_BUILD[name] || (() => mdlGeneric(null)))();
@@ -10224,11 +10270,10 @@ window.R3Factory = function (env) {
     const s = dynamic[name];
     const fpv = env.viewMode && env.viewMode() === 'fpv';
     if (fpv) {
-      // first person: show a real 3D model (Limey his own, everyone else a
-      // generic kid coloured from their skin) and hide the flat cutout
       s.visible = false;
-      const isLimey = (sprite || name).indexOf('limey') !== -1;
-      showModel('m_' + name, isLimey ? mdlLimey : () => mdlGeneric(skin), { char: '_npc' }, x, y, visible);
+      const sprId = (sprite || name).replace(/_.*/, '');
+      const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
+      showModel('m_' + name, builder, { char: '_npc' }, x, y, visible);
       return;
     }
     hideModel('m_' + name);
@@ -11528,7 +11573,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v180 · 3D characters in FPV";
+const GAME_VERSION = "v181 · all NPCs as 3D models";
 
 /* ---------------- state ---------------- */
 const G = {
