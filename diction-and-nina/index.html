@@ -8224,6 +8224,423 @@ window.R3Factory = function (env) {
     });
   }
 
+  /* ---------- real 3D character models ----------
+     Built straight from the 2D sprite pixel coordinates in draw.js, scaled by
+     SPRITE_U so the model is the same real size as the paper cutout, then given
+     depth. Heads/bodies are one solid rounded box with the split/stripe pattern
+     painted into a texture; limbs are rounded capsules. Used in first-person
+     view, where flat cutouts read as cardboard. */
+  const Y_UP = new THREE.Vector3(0, 1, 0);
+  const MS = SPRITE_U;   // one sprite pixel in world units
+  function rrShape(w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    const s = new THREE.Shape();
+    s.moveTo(-w / 2 + r, h / 2);
+    s.lineTo(w / 2 - r, h / 2);
+    s.quadraticCurveTo(w / 2, h / 2, w / 2, h / 2 - r);
+    s.lineTo(w / 2, -h / 2 + r);
+    s.quadraticCurveTo(w / 2, -h / 2, w / 2 - r, -h / 2);
+    s.lineTo(-w / 2 + r, -h / 2);
+    s.quadraticCurveTo(-w / 2, -h / 2, -w / 2, -h / 2 + r);
+    s.lineTo(-w / 2, h / 2 - r);
+    s.quadraticCurveTo(-w / 2, h / 2, -w / 2 + r, h / 2);
+    return s;
+  }
+  function rrBox(w, h, depth, r) {
+    const geo = new THREE.ExtrudeGeometry(rrShape(w, h, r || 0.06), {
+      depth, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 2,
+    });
+    geo.translate(0, 0, -depth / 2);
+    return geo;
+  }
+  // paint a pattern canvas and fit it so the shape's local x,y span fills 0..1
+  function panelTex(cw, ch, w, h, draw) {
+    const tx = canvasTex(cw, ch, draw);
+    tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping;
+    tx.repeat.set(1 / w, 1 / h);
+    tx.offset.set(0.5, 0.5);
+    return tx;
+  }
+  // eyes are unlit so they stay solid dark — a lit dark grey washes out to grey
+  // under the scene lights
+  const EYE_MAT = new THREE.MeshBasicMaterial({ color: 0x141414 });
+  const EYE_WHITE = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  function vPill(h, r) {   // vertical dark eye
+    const g = new THREE.Group();
+    const cylH = h - r * 2;
+    if (cylH > 0) g.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, cylH, 10, 1), EYE_MAT));
+    for (const s of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), EYE_MAT);
+      cap.position.y = s * Math.max(0, cylH / 2);
+      g.add(cap);
+    }
+    return g;
+  }
+  // a round white eyeball with a dark pupil (Webster & co.), also unlit
+  function eyeballMdl(r, z) {
+    const g = new THREE.Group();
+    const white = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), EYE_WHITE);
+    white.scale.z = 0.5; g.add(white);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(r * 0.42, 10, 8), EYE_MAT);
+    pupil.position.z = r * 0.5; g.add(pupil);
+    return g;
+  }
+  // rounded capsule limb from p1 (fatter shoulder) to p2 (thinner hand)
+  function limbMdl(group, x1, y1, x2, y2, radius, color) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.sqrt(dx * dx + dy * dy) || 0.001;
+    const mat = M(color);
+    const r1 = radius, r2 = radius * 0.85;
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, len, 12), mat);
+    cyl.position.set((x1 + x2) / 2, (y1 + y2) / 2, 0);
+    cyl.quaternion.setFromUnitVectors(Y_UP, new THREE.Vector3(dx, dy, 0).normalize());
+    group.add(cyl);
+    const cap1 = new THREE.Mesh(new THREE.SphereGeometry(r1, 12, 10), mat);
+    cap1.position.set(x1, y1, 0); group.add(cap1);
+    const cap2 = new THREE.Mesh(new THREE.SphereGeometry(r2, 12, 10), mat);
+    cap2.position.set(x2, y2, 0); group.add(cap2);
+  }
+
+  function mdlDiction() {
+    const S = MS, g = new THREE.Group();
+    const A = '#3fbf3f', B = '#2f8fe8', D = 0.34;
+    const headW = 32 * S, headH = 34 * S;
+    const head = new THREE.Mesh(rrBox(headW, headH, D, 4 * S),
+      new THREE.MeshLambertMaterial({ map: panelTex(160, 170, headW, headH, (hx) => {
+        hx.fillStyle = A; hx.fillRect(0, 0, 160, 170);
+        const zig = [[85, 0], [70, 45], [90, 85], [75, 130], [85, 170]];
+        hx.fillStyle = B; hx.beginPath(); hx.moveTo(zig[0][0], zig[0][1]);
+        for (let i = 1; i < zig.length; i++) hx.lineTo(zig[i][0], zig[i][1]);
+        hx.lineTo(160, 170); hx.lineTo(160, 0); hx.closePath(); hx.fill();
+        hx.strokeStyle = '#1a1a1a'; hx.lineWidth = 3; hx.lineJoin = 'round'; hx.lineCap = 'round';
+        hx.beginPath(); hx.moveTo(zig[0][0], zig[0][1]);
+        for (let i = 1; i < zig.length; i++) hx.lineTo(zig[i][0], zig[i][1]);
+        hx.stroke();
+      }) }));
+    head.position.y = 53 * S; g.add(head);
+    for (const side of [-1, 1]) {
+      const eye = vPill(5.8 * S * 2, 3.5 * S);
+      eye.position.set(side * 6.75 * S, 53 * S, D / 2 + 0.03); g.add(eye);
+    }
+    const bodyW = 19 * S, bodyH = 18 * S;
+    const body = new THREE.Mesh(rrBox(bodyW, bodyH, D * 0.85, 3 * S),
+      new THREE.MeshLambertMaterial({ map: panelTex(95, 90, bodyW, bodyH, (bx) => {
+        bx.fillStyle = A; bx.fillRect(0, 0, 95, 90);
+        bx.fillStyle = B; bx.fillRect(47, 0, 48, 90);
+        bx.strokeStyle = '#fff'; bx.lineWidth = 3; bx.lineCap = 'round';
+        bx.beginPath(); bx.moveTo(40, 3); bx.lineTo(38, 42); bx.stroke();
+        bx.beginPath(); bx.moveTo(55, 3); bx.lineTo(57, 42); bx.stroke();
+      }) }));
+    body.position.y = 27 * S; g.add(body);
+    limbMdl(g, -9 * S, 31 * S, -13 * S, 19 * S, 3 * S, A);
+    limbMdl(g, 9 * S, 31 * S, 13 * S, 19 * S, 3 * S, B);
+    for (const side of [-1, 1]) {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(3 * S, 10, 8), M(side === -1 ? A : B));
+      hand.position.set(side * 13 * S, 19 * S, 0); g.add(hand);
+    }
+    const LEG = '#1a1a1a';
+    for (const side of [-1, 1]) {
+      limbMdl(g, side * 5.5 * S, 19 * S, side * 5.5 * S, 1 * S, 2.4 * S, LEG);
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(3 * S, 8, 6), M(LEG));
+      foot.scale.set(1.1, 0.6, 1.5); foot.position.set(side * 5.5 * S, 0.5 * S, 1.5 * S); g.add(foot);
+    }
+    return g;
+  }
+
+  function mdlNina() {
+    const S = MS, g = new THREE.Group();
+    const PK = '#f2199c', YL = '#ffe01a', CY = '#18cbe0', D = 0.3;
+    const headW = 30 * S, headH = 34 * S;
+    const head = new THREE.Mesh(rrBox(headW, headH, D, 4 * S),
+      new THREE.MeshLambertMaterial({ map: panelTex(150, 170, headW, headH, (hx) => {
+        hx.fillStyle = PK; hx.fillRect(0, 0, 150, 170);
+        hx.fillStyle = YL; hx.fillRect(0, 50, 150, 55);
+        hx.fillStyle = '#f5a623';
+        for (let x = 18; x < 140; x += 28) { hx.beginPath(); hx.arc(x, 77, 4, 0, Math.PI * 2); hx.fill(); }
+        ['#f2199c', '#18cbe0', '#ffffff', '#f2199c', '#18cbe0', '#f2199c'].forEach((col, i) => {
+          hx.fillStyle = col; hx.fillRect(i * 25, 105, 26, 65);
+        });
+      }) }));
+    head.position.y = 47 * S; g.add(head);
+    for (const side of [-1, 1]) {
+      const eye = vPill(6 * S * 2, 3.6 * S);
+      eye.position.set(side * 7 * S, 49 * S, D / 2 + 0.03); g.add(eye);
+    }
+    const bShape = new THREE.Shape();
+    const t7 = 7 * S, b11 = 11 * S, hh = (31 - 13) / 2 * S;
+    bShape.moveTo(-t7, hh); bShape.lineTo(t7, hh);
+    bShape.lineTo(b11, -hh); bShape.lineTo(-b11, -hh); bShape.closePath();
+    const bGeo = new THREE.ExtrudeGeometry(bShape, {
+      depth: D * 0.7, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 2,
+    });
+    bGeo.translate(0, 0, -D * 0.35);
+    const body = new THREE.Mesh(bGeo, M(0xffffff));
+    body.position.y = 22 * S; g.add(body);
+    [[-2 * S, 25 * S, YL], [3 * S, 21 * S, PK]].forEach(([x, y, c]) => {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(1.8 * S, 8, 6), M(c));
+      dot.position.set(x, y, D * 0.35 + 0.02); g.add(dot);
+    });
+    limbMdl(g, -10 * S, 26 * S, -13 * S, 17 * S, 2.6 * S, 0xffffff);
+    limbMdl(g, 10 * S, 26 * S, 13 * S, 17 * S, 2.6 * S, 0xffffff);
+    for (const side of [-1, 1]) {
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(3.5 * S, 10, 8), M(YL));
+      glove.position.set(side * 13 * S, 16 * S, 0); g.add(glove);
+    }
+    for (const side of [-1, 1]) {
+      limbMdl(g, side * 5 * S, 14 * S, side * 5 * S, 7.5 * S, 2.8 * S, CY);
+      limbMdl(g, side * 5 * S, 7.5 * S, side * 5 * S, 1 * S, 2.8 * S, PK);
+      const shoe = new THREE.Mesh(new THREE.SphereGeometry(3 * S, 10, 6), M(side === -1 ? PK : CY));
+      shoe.scale.set(1.3, 0.7, 1.6); shoe.position.set(side * 5 * S, 0.5 * S, 1 * S); g.add(shoe);
+    }
+    return g;
+  }
+
+  function mdlLimey() {
+    const S = MS, g = new THREE.Group();
+    const RED = '#e0392f', D = 0.28;
+    const RB = ['#e0392f', '#f28a1c', '#f2d016', '#3fbf3f', '#2f8fe8', '#7a4fd0'];
+    const headW = 28 * S, headH = 30 * S;
+    const head = new THREE.Mesh(rrBox(headW, headH, D, 4 * S),
+      new THREE.MeshLambertMaterial({ map: panelTex(140, 150, headW, headH, (hx) => {
+        hx.fillStyle = '#fffcf2'; hx.fillRect(0, 0, 140, 150);
+        RB.forEach((col, i) => { hx.fillStyle = col; hx.fillRect(0, i * 25, 140, 26); });
+      }) }));
+    head.position.y = 42 * S; g.add(head);
+    for (const side of [-1, 1]) {
+      const eye = vPill(5 * S * 2, 3.2 * S);
+      eye.position.set(side * 6 * S, 37 * S, D / 2 + 0.03); g.add(eye);
+    }
+    const bodyW = 17 * S, bodyH = 15 * S;
+    const body = new THREE.Mesh(rrBox(bodyW, bodyH, D * 0.85, 3 * S),
+      new THREE.MeshLambertMaterial({ map: panelTex(85, 75, bodyW, bodyH, (bx) => {
+        bx.fillStyle = '#fffcf2'; bx.fillRect(0, 0, 85, 75);
+        RB.forEach((col, i) => { bx.fillStyle = col; bx.fillRect(0, i * 12.5, 85, 13); });
+      }) }));
+    body.position.y = 21.5 * S; g.add(body);
+    limbMdl(g, -8 * S, 24 * S, -12 * S, 15 * S, 2.6 * S, RED);
+    limbMdl(g, 8 * S, 24 * S, 12 * S, 15 * S, 2.6 * S, RED);
+    for (const side of [-1, 1]) limbMdl(g, side * 4.5 * S, 15 * S, side * 4.5 * S, 1 * S, 2.6 * S, RED);
+    return g;
+  }
+
+  /* A generic 3D kid in the same idiom, coloured from a sprite's skin, so the
+     rest of the cast (Scribble, cameos) are modelled in the same style. */
+  function mdlGeneric(skin) {
+    const S = MS, g = new THREE.Group();
+    const main = (skin && (skin.a || skin.p || (skin.bands && skin.bands[0]))) || '#c9c9d4';
+    const body2 = (skin && (skin.b || skin.y || skin.c)) || main;
+    const limbCol = (skin && (skin.l || skin.b)) || '#8a8a93';
+    const headW = 28 * S, headH = 30 * S, D = 0.3;
+    const head = new THREE.Mesh(rrBox(headW, headH, D, 4 * S), M(main));
+    head.position.y = 42 * S; g.add(head);
+    for (const side of [-1, 1]) {
+      const eye = vPill(5 * S * 2, 3.2 * S);
+      eye.position.set(side * 6 * S, 39 * S, D / 2 + 0.03); g.add(eye);
+    }
+    const bodyW = 18 * S, bodyH = 16 * S;
+    const body = new THREE.Mesh(rrBox(bodyW, bodyH, D * 0.85, 3 * S), M(body2));
+    body.position.y = 22 * S; g.add(body);
+    limbMdl(g, -9 * S, 26 * S, -13 * S, 16 * S, 2.6 * S, limbCol);
+    limbMdl(g, 9 * S, 26 * S, 13 * S, 16 * S, 2.6 * S, limbCol);
+    for (const side of [-1, 1]) limbMdl(g, side * 5 * S, 15 * S, side * 5 * S, 1 * S, 2.6 * S, limbCol);
+    return g;
+  }
+
+  /* The rest of the cast, modelled in the same idiom as the family — most of
+     them are book / stationery folk, so each is a tall rounded "cover" body
+     with a face on the front, capsule limbs, and whatever cap / glasses /
+     sprout makes them themselves. Colours and placements are read from each
+     one's 2D art in draw.js. Falls back to a generic kid for anyone unlisted. */
+  function mdlNPC(id) {
+    // draw.js uses negative-up pixel Y; models use positive-up world Y. Every
+    // helper here takes the draw.js pixel Y and negates it, so coordinates read
+    // straight across from the 2D art.
+    const S = MS, g = new THREE.Group(), D = 0.3, FZ = D / 2;
+    const cover = (w, h, py, col, r) => {
+      const m = new THREE.Mesh(rrBox(w * S, h * S, D, (r || 5) * S), M(col));
+      m.position.y = -py * S; g.add(m); return m;
+    };
+    // front decal sitting just proud of the cover
+    const patch = (w, h, px, py, col, r) => {
+      const m = new THREE.Mesh(rrBox(w * S, h * S, 0.04, (r || 2) * S),
+        new THREE.MeshBasicMaterial({ color: col }));
+      m.position.set(px * S, -py * S, FZ + 0.01); g.add(m); return m;
+    };
+    const darkEye = (px, py, rx) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry((rx || 3.4) * S, 10, 8), EYE_MAT);
+      e.scale.z = 0.5; e.position.set(px * S, -py * S, FZ + 0.5 * S); g.add(e);
+    };
+    const whiteEye = (px, py, r) => {
+      const e = eyeballMdl((r || 6) * S); e.position.set(px * S, -py * S, FZ); g.add(e);
+    };
+    const blob = (px, py, r, col, sz) => {   // round accent on the front
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r * S, 10, 8), M(col));
+      m.scale.set((sz && sz[0]) || 1, (sz && sz[1]) || 1, (sz && sz[2]) || 0.6);
+      m.position.set(px * S, -py * S, FZ + 0.3 * S); g.add(m);
+    };
+    const feet = (col, x) => {
+      for (const s of [-1, 1]) {
+        const f = new THREE.Mesh(new THREE.SphereGeometry(4 * S, 8, 6), M(col));
+        f.scale.set(1.4, 0.6, 1.6); f.position.set(s * (x || 7) * S, 2 * S, 2 * S); g.add(f);
+      }
+    };
+    // limbs take positive-up magnitudes (shoulder/hip higher than hand/foot)
+    const legs = (col, x) => { for (const s of [-1, 1]) limbMdl(g, s * (x || 7) * S, 14 * S, s * (x || 7) * S, 1 * S, 2.3 * S, col); };
+    const arms = (col, sy, hy, sx, hx) => {
+      limbMdl(g, -sx * S, sy * S, -hx * S, hy * S, 2.4 * S, col);
+      limbMdl(g, sx * S, sy * S, hx * S, hy * S, 2.4 * S, col);
+    };
+    // mortarboard graduation cap with a tassel; topPy is a draw.js pixel Y
+    const gradCap = (col, tassel, topPy) => {
+      const y = -topPy;
+      const band = new THREE.Mesh(rrBox(26 * S, 6 * S, D * 0.9, 2 * S), M(col));
+      band.position.y = y * S; g.add(band);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(38 * S, 2.6 * S, 30 * S), M(col));
+      board.position.y = (y + 5) * S; g.add(board);
+      const t = new THREE.Mesh(new THREE.SphereGeometry(3 * S, 8, 6), M(tassel));
+      t.position.set(15 * S, (y + 3) * S, 11 * S); g.add(t);
+    };
+    const glasses = (py, lens, rim) => {
+      const y = -py;
+      for (const s of [-1, 1]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(5 * S, 1.2 * S, 8, 16), M(rim));
+        ring.position.set(s * 8 * S, y * S, FZ + 0.6 * S); g.add(ring);
+        const l = new THREE.Mesh(new THREE.SphereGeometry(5 * S, 10, 8),
+          new THREE.MeshBasicMaterial({ color: lens, transparent: true, opacity: 0.85 }));
+        l.scale.z = 0.3; l.position.set(s * 8 * S, y * S, FZ + 0.3 * S); g.add(l);
+      }
+    };
+    switch (id) {
+      case 'webster': {   // brown owl-librarian book
+        cover(40, 48, -26, '#8a5a2a', 16);
+        blob(0, -18, 12, '#c99a62', [1, 1.15, 0.5]);                 // tan belly
+        for (const s of [-1, 1]) blob(s * 19, -24, 8, '#6e4520', [0.7, 1.5, 0.5]); // wings
+        patch(24, 16, 0, -18, '#5b3fa8', 2);                         // purple book badge
+        whiteEye(-8, -38, 7.5); whiteEye(8, -38, 7.5);
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(4 * S, 7 * S, 4), M('#e0a018'));
+        beak.rotation.x = Math.PI / 2; beak.position.set(0, 29 * S, FZ + 1 * S); g.add(beak);
+        gradCap('#4a3580', '#ffd12e', -56);
+        feet('#ffd12e', 8);
+        break;
+      }
+      case 'lexi': {   // purple mayor book with a sash
+        cover(42, 52, -36, '#5b3fa8', 6);
+        patch(14, 14, 14, -55, '#ffd12e', 2);                        // corner flash
+        const sash = new THREE.Mesh(rrBox(60 * S, 12 * S, 0.05, 2 * S),
+          new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        sash.position.set(0, 24 * S, FZ + 0.1); sash.rotation.z = 0.5; g.add(sash);
+        darkEye(-8, -48); darkEye(8, -48);
+        arms('#ffffff', 38, 26, 20, 25); legs('#3a2770');
+        break;
+      }
+      case 'benny': {   // tall blue seedling book
+        cover(22, 56, -38, '#2f8fe8', 5);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.4 * S, 1.4 * S, 14 * S, 6), M('#e04a1a'));
+        stem.position.set(6 * S, 72 * S, 0); stem.rotation.z = -0.5; g.add(stem);
+        blob(15, -74, 5, '#e04a1a', [1.2, 1, 0.7]);
+        darkEye(-6, -52); darkEye(6, -52);
+        arms('#2f8fe8', 34, 22, 11, 16); legs('#1f6fc0', 6);
+        break;
+      }
+      case 'penny': {   // lavender ring-binder with glasses
+        cover(38, 50, -35, '#c9aef0', 6);
+        for (let i = 0; i < 4; i++) { patch(6, 3, -19, -53 + i * 11, '#8f8f9e', 1); patch(6, 3, 19, -53 + i * 11, '#8f8f9e', 1); }
+        patch(38, 7, 0, -18, '#8a5a2a', 1); patch(8, 9, 0, -18, '#ffd12e', 1);   // belt + buckle
+        glasses(-46, 0xbfe8f5, '#e07818');
+        feet('#8a5a2a', 8);
+        break;
+      }
+      case 'comma': {   // round blue comma with a cap and eyepatch
+        cover(34, 34, -45, '#3f9bee', 16);
+        blob(-22, -16, 7, '#3f9bee', [1, 1.2, 0.7]);                 // the tail
+        patch(32, 16, 0, -27, '#243b52', 4);                         // peaked cap band
+        patch(3, 12, -15, -27, '#ffd12e', 1); patch(3, 12, 12, -27, '#ffd12e', 1);
+        darkEye(-7, -47, 4.2);
+        blob(8, -47, 6, '#1d1d1d', [1, 1, 0.6]);                     // eyepatch
+        gradCap('#1d1d1d', '#ffd12e', -60);
+        legs('#2f6fb0');
+        break;
+      }
+      case 'oakley': {   // brown trunk with a leafy crown
+        cover(36, 74, -37, '#8a5a2a', 6);
+        [[-20, -86, 20], [20, -86, 20], [0, -100, 24], [0, -80, 22]].forEach(([x, py, r]) => {
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(r * S, 12, 10), M('#3aa02c'));
+          leaf.position.set(x * S, -py * S, 0); g.add(leaf);
+        });
+        darkEye(-8, -52, 4); darkEye(8, -52, 4);
+        break;
+      }
+      case 'rocky': {   // grey standing stone with straps
+        cover(40, 60, -34, '#9aa1ab', 14);
+        blob(-8, -50, 4, '#7f8791', [1, 0.8, 0.5]); blob(10, -30, 3, '#7f8791', [1, 0.8, 0.5]); blob(-12, -22, 3, '#7f8791', [1, 0.8, 0.5]);
+        patch(4, 38, -12, -37, '#3f7a4a', 1); patch(4, 38, 12, -37, '#3f7a4a', 1);   // straps
+        patch(40, 7, 0, -14, '#6e4520', 1); patch(10, 9, 0, -14, '#ffd12e', 1);      // belt + buckle
+        darkEye(-8, -44); darkEye(8, -44);
+        arms('#9aa1ab', 36, 24, 21, 27); legs('#7f8791', 9);
+        break;
+      }
+      case 'ripple': {   // tan swimmer with goggles and shorts
+        cover(28, 44, -30, '#a5703c', 12);
+        patch(28, 20, 0, -24, '#2f6fd4', 4);                         // shorts
+        glasses(-54, 0xbfe8f5, '#e07818');
+        darkEye(-6, -42, 3); darkEye(6, -42, 3);
+        arms('#a5703c', 28, 16, 14, 18); legs('#2f6fd4', 6);
+        break;
+      }
+      case 'paragraph': {   // dark-red scholar book with bowtie and cap
+        cover(40, 50, -35, '#a3273a', 5);
+        patch(3, 50, -14, -35, '#7d1c2c', 1);                        // spine line
+        whiteEye(-7, -46, 6.5); whiteEye(8, -46, 6.5);
+        blob(-5, -27, 5, '#e02a2a', [1, 0.7, 0.6]); blob(5, -27, 5, '#e02a2a', [1, 0.7, 0.6]); // bowtie
+        gradCap('#1d1d1d', '#e02a2a', -64);
+        arms('#a3273a', 36, 22, 20, 26); legs('#7d1c2c');
+        break;
+      }
+      default: return mdlGeneric(null);
+    }
+    return g;
+  }
+
+  /* model registry: built once, parked off-screen, shown only in FPV */
+  const MODELS = {};
+  const MDL_BUILD = { diction: mdlDiction, nina: mdlNina, limey: mdlLimey };
+  function charModel(name, builder) {
+    if (!MODELS[name]) {
+      const m = (builder || MDL_BUILD[name] || (() => mdlGeneric(null)))();
+      m.visible = false;
+      scene.add(m);
+      MODELS[name] = m;
+    }
+    return MODELS[name];
+  }
+  function hideModel(name) { if (MODELS[name]) MODELS[name].visible = false; }
+  let curCam = null;   // the camera the current pane is drawn with
+  /* place a model at a character's feet, stood up, turned to face the camera so
+     you always see their front. The character you are steering (P) is the one
+     the FPV camera lives inside, so its own model is never drawn. */
+  function showModel(name, builder, actor, x, y, visible) {
+    if (!visible || actor === P) { hideModel(name); return; }
+    const m = charModel(name, builder);
+    m.visible = true;
+    m.position.set(U(x), 0, U(y));
+    if (curCam) {
+      m.rotation.y = Math.atan2(curCam.position.x - m.position.x, curCam.position.z - m.position.z);
+    }
+  }
+  /* Mirror a paper NPC cutout as a 3D model in first person. `fig` already
+     carries a world-unit position; the model stands there and turns to face the
+     camera. Limey/Scribble reuse their own builders; everyone else gets mdlNPC. */
+  function showNpcModel(key, id, fig, visible) {
+    const nk = 'npc_' + key;
+    if (!visible) { hideModel(nk); return; }
+    const m = charModel(nk, () => (MDL_BUILD[id] ? MDL_BUILD[id]() : mdlNPC(id)));
+    m.visible = true;
+    m.position.set(fig.position.x, 0, fig.position.z);
+    if (curCam) {
+      m.rotation.y = Math.atan2(curCam.position.x - m.position.x, curCam.position.z - m.position.z);
+    }
+  }
+
   /* ---------- props (real geometry) ---------- */
   function buildProp(type, theme) {
     const g = new THREE.Group();
@@ -9270,7 +9687,7 @@ window.R3Factory = function (env) {
      different areas and each viewport just switches which group is visible */
   const LCACHE = {};
   const L_KEYS = ['id', 'group', 'ground', 'groundTex', 'groundCtx', 'items', 'props', 'hints',
-    'npcs', 'occluders', 'repaintKey', 'anim', 'wx', 'npcT', 'ceremony',
+    'npcs', 'occluders', 'repaintKey', 'anim', 'wx', 'npcT', 'ceremony', 'ceiling',
     // a land keeps its own props, its own sleepers and its own chimneys: leave
     // these out and coming back to a land leaves it with the last one's
     'built', 'smoke'];
@@ -9295,7 +9712,7 @@ window.R3Factory = function (env) {
     }
     L.group = new THREE.Group();
     L.id = G.levelId;
-    L.items = []; L.props = []; L.npcs = {}; L.occluders = []; L.hints = []; L.built = []; L.smoke = [];
+    L.items = []; L.props = []; L.npcs = {}; L.occluders = []; L.hints = []; L.built = []; L.smoke = []; L.ceiling = null;
     // ground plane with the level painted onto it
     const gw = G.W * TILE, gh = G.H * TILE;
     const cv = document.createElement('canvas');
@@ -9374,6 +9791,23 @@ window.R3Factory = function (env) {
       // the wall nearest the camera is only a kerb: at any real height it stands
       // between you and the room and saws the heroes off at the waist
       mkInst(southB, TG.wallTop, SOUTH_KERB);
+      // a roof over the room, at the top of the tall walls. Unlit (MeshBasic) so
+      // its downward face isn't a black slab, and only shown in first person —
+      // the top-down camera would otherwise stare straight at its underside.
+      const ceilTex = canvasTex(64, 64, (c2) => {
+        c2.fillStyle = '#b79b74'; c2.fillRect(0, 0, 64, 64);
+        c2.strokeStyle = '#8a6f4c'; c2.lineWidth = 2;
+        for (let i = 0; i <= 64; i += 16) { c2.beginPath(); c2.moveTo(0, i); c2.lineTo(64, i); c2.stroke(); }
+      });
+      ceilTex.wrapS = ceilTex.wrapT = THREE.RepeatWrapping;
+      ceilTex.repeat.set(G.W / 2, G.H / 2);
+      const ceil = new THREE.Mesh(new THREE.PlaneGeometry(G.W, G.H),
+        new THREE.MeshBasicMaterial({ map: ceilTex, side: THREE.DoubleSide }));
+      ceil.rotation.x = Math.PI / 2;        // lie flat, facing down
+      ceil.position.set(G.W / 2, 2.3, G.H / 2);
+      ceil.visible = false;
+      L.group.add(ceil);
+      L.ceiling = ceil;
       if (shelves.length) { // interior aisles are real bookcases with spines
         const spineTex = canvasTex(64, 128, (c2) => {
           c2.fillStyle = '#6b421f'; c2.fillRect(0, 0, 64, 128);
@@ -9744,7 +10178,14 @@ window.R3Factory = function (env) {
   function syncHero(char, actor, emote) {
     const grp = heroFor(char);
     const fpv = env.viewMode && env.viewMode() === 'fpv';
-    if (fpv && actor === P) { grp.visible = false; return; }
+    if (fpv) {
+      // first person: the family stand in the world as real 3D models; the
+      // flat cutout is put away, and your own model is never drawn
+      grp.visible = false;
+      showModel(char, null, actor, actor.x, actor.y, true);
+      return;
+    }
+    hideModel(char);
     const sv = getSave();
     const ud = grp.userData;
     const cat = catInArms && catInArms(actor);
@@ -9781,6 +10222,16 @@ window.R3Factory = function (env) {
   function syncScribbleLike(name, x, y, t, skin, hat, visible, anim, sprite) {
     if (!dynamic[name]) dynamic[name] = paperActor(1.7, 2.1, 136, 168, 1.35, 0.4);
     const s = dynamic[name];
+    const fpv = env.viewMode && env.viewMode() === 'fpv';
+    if (fpv) {
+      // first person: show a real 3D model (Limey his own, everyone else a
+      // generic kid coloured from their skin) and hide the flat cutout
+      s.visible = false;
+      const isLimey = (sprite || name).indexOf('limey') !== -1;
+      showModel('m_' + name, isLimey ? mdlLimey : () => mdlGeneric(skin), { char: '_npc' }, x, y, visible);
+      return;
+    }
+    hideModel('m_' + name);
     s.visible = visible;
     if (!visible) return;
     const abed2 = !!(anim && anim.inBed);
@@ -10097,7 +10548,10 @@ window.R3Factory = function (env) {
     const tx = U(actor.x), tz = U(actor.y);
     const fpv = env.viewMode && env.viewMode() === 'fpv';
     if (fpv) {
-      const headH = 2.0;
+      // eye height follows who you're steering — Diction is tallest, Limey
+      // smallest — taken from each model's eye pixel row in draw.js
+      const EYE_PX = { diction: 53, nina: 49, limey: 37 };
+      const headH = (EYE_PX[actor.char] || 46) * SPRITE_U;
       const bob = actor.moving ? Math.sin((actor.walk || 0) * 2) * 0.06 : 0;
       const look = env.fpvLook ? env.fpvLook() : { yaw: 0, pitch: 0 };
       const yaw = look.yaw, pitch = look.pitch;
@@ -10119,6 +10573,11 @@ window.R3Factory = function (env) {
   /* everything that depends on which land is on screen — run once per pane */
   function syncWorld(dt, sv, cam) {
     if (G.levelId !== L.id) R.setLevel();
+    curCam = cam;   // models turn to face whichever pane's camera
+    const fpvW = !!(env.viewMode && env.viewMode() === 'fpv');
+    // the interior roof is only there in first person — a top-down camera
+    // would be looking straight at the underside of it
+    if (L.ceiling) L.ceiling.visible = fpvW;
     // ground repaint on reveals / digs / plates
     const rk = groundRepaintKey(sv);
     if (rk !== L.repaintKey) {
@@ -10290,22 +10749,29 @@ window.R3Factory = function (env) {
     (G.level.npcs || []).forEach(n => { if (!npcHere || npcHere(n)) here[n.id] = 1; });
     for (const id in L.npcs) {
       const fig = L.npcs[id];
-      fig.visible = !!here[id] &&
+      const want = !!here[id] &&
         !((G.tag && G.tag.active && id === 'ripple') || (G.hide && G.hide.active && id === 'benny') ||
         (id === 'limey' && sv.flags.limeyJoined));
       fig.position.y = Math.sin(G.t * 2 + fig.position.x) * 0.03;
+      // first person: the townsfolk stand as 3D models; the cutout is put away
+      if (fpvW) { fig.visible = false; showNpcModel(id, id, fig, want); }
+      else { fig.visible = want; hideModel('npc_' + id); }
     }
     // tag Ripple on the run
     const tagFig = npcFig('ripple');
-    tagFig.visible = !!(G.tag && G.tag.active && G.tag.lvl === G.levelId);
-    if (tagFig.visible) tagFig.position.set(U(G.tag.x), 0, U(G.tag.y));
+    const tagWant = !!(G.tag && G.tag.active && G.tag.lvl === G.levelId);
+    if (tagWant) tagFig.position.set(U(G.tag.x), 0, U(G.tag.y));
+    if (fpvW) { tagFig.visible = false; showNpcModel('tag_ripple', 'ripple', tagFig, tagWant); }
+    else { tagFig.visible = tagWant; hideModel('npc_tag_ripple'); }
     // hiding Benny
     const hideFig = npcFig('benny');
-    hideFig.visible = !!(G.hide && G.hide.active && G.hide.lvl === G.levelId);
-    if (hideFig.visible) {
+    const hideWant = !!(G.hide && G.hide.active && G.hide.lvl === G.levelId);
+    if (hideWant) {
       const [hc, hr] = G.level.hideSpots[G.hide.spot];
       hideFig.position.set(hc + 0.5, 0, hr + 1);
     }
+    if (fpvW) { hideFig.visible = false; showNpcModel('hide_benny', 'benny', hideFig, hideWant); }
+    else { hideFig.visible = hideWant; hideModel('npc_hide_benny'); }
     // plaza ceremony line
     /* The plaza ceremony line. These are stand-ins, put out to fill a square
        that has nobody in it during the cutscene — they used to be the festival
@@ -10317,11 +10783,13 @@ window.R3Factory = function (env) {
     lineup.forEach((id, i) => {
       if (id === 'ripple' || id === 'benny') return; // their figures serve the playground games
       const fig = npcFig(id);
-      if (showLine && !here[id]) {
+      const want = showLine && !here[id];
+      if (want) {
         const ce = G.level.ceremony;
-        fig.visible = true;
         fig.position.set(ce.col - 12 + i * 3 + 0.5, 0, ce.row - 3);
-      } else fig.visible = false;
+      }
+      if (fpvW) { fig.visible = false; showNpcModel('line_' + id, id, fig, want); }
+      else { fig.visible = want; hideModel('npc_line_' + id); }
     });
     // dig marker
     const dq = dailyDigQuest();
@@ -11060,7 +11528,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v179 · FPV bug fixes";
+const GAME_VERSION = "v180 · 3D characters in FPV";
 
 /* ---------------- state ---------------- */
 const G = {
@@ -11698,6 +12166,11 @@ canvas.addEventListener('pointerdown', (e) => {
   pointer.movedFar = false;
   pointer.sx = e.clientX; pointer.sy = e.clientY;
   if (e.pointerType === 'touch') { pointer.lastTX = e.clientX; pointer.lastTY = e.clientY; }
+  // first person on a mouse: grab the pointer so you can spin 360° with a
+  // hidden cursor (Minecraft style). Touch keeps its drag-to-look.
+  else if (VIEWMODE === 'fpv') {
+    try { if (canvas.requestPointerLock) canvas.requestPointerLock(); } catch (err) {}
+  }
 });
 function titleRowAt(e) {
   const rect = canvas.getBoundingClientRect();
@@ -12509,6 +12982,14 @@ function updatePlayer(dt) {
     const [wx, wy] = pointerWorldSolo();
     const ox = wx - P.x, oy = wy - (P.y - 10), d = Math.hypot(ox, oy);
     if (d > 18) { dx = ox / d; dy = oy / d; }
+  }
+  // in first person, "forward" is wherever you're looking: spin the input by
+  // the look yaw so up/W walks the way the camera faces, like Minecraft
+  if (VIEWMODE === 'fpv' && (dx || dy)) {
+    const c = Math.cos(fpvYaw), s = Math.sin(fpvYaw);
+    const ndx = c * dx + s * (-dy);
+    const ndy = s * dx + c * dy;
+    dx = ndx; dy = ndy;
   }
   if (dx || dy) { dx += weatherWindDrift(); stickScale *= weatherSpeedMult(); }
   const [dash] = boostLogic(dt, !!((keys.dash || GP[0].dash) && (dx || dy)), false);
@@ -17484,7 +17965,15 @@ let fpvYaw = 0, fpvPitch = 0;
 function setViewMode(m) {
   VIEWMODE = m;
   VIEW3D = m !== 'flat';
-  if (m !== 'fpv') { fpvYaw = 0; fpvPitch = 0; }
+  if (m !== 'fpv') {
+    fpvYaw = 0; fpvPitch = 0;
+    // give the mouse back when you leave first person
+    try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) {}
+  }
+  // first person is meant to be immersive: put the whole button rack away
+  // (keyboard shortcuts and the movement stick still work)
+  const rack = document.getElementById('tc-rack');
+  if (rack) rack.classList.toggle('hidden', m === 'fpv');
   try { localStorage.setItem('dn-view', m === 'fpv' ? 'paper' : m); } catch (e) {}
 }
 function fpvAvailable() { return !!(R3 && R3.ok); }
