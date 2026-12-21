@@ -8662,10 +8662,12 @@ window.R3Factory = function (env) {
   function hideModel(name) { if (MODELS[name]) MODELS[name].visible = false; }
   let curCam = null;   // the camera the current pane is drawn with
   /* place a model at a character's feet, stood up, turned to face the camera so
-     you always see their front. The character you are steering (P) is the one
-     the FPV camera lives inside, so its own model is never drawn. */
+     you always see their front. In first person the character you are steering
+     (P) is the one the camera lives inside, so its own model is hidden; in
+     top-down paper view everybody is visible. */
   function showModel(name, builder, actor, x, y, visible) {
-    if (!visible || actor === P) { hideModel(name); return; }
+    const fpv3 = !!(env.viewMode && env.viewMode() === 'fpv');
+    if (!visible || (fpv3 && actor === P)) { hideModel(name); return; }
     const m = charModel(name, builder);
     m.visible = true;
     m.position.set(U(x), 0, U(y));
@@ -10223,15 +10225,9 @@ window.R3Factory = function (env) {
   }
   function syncHero(char, actor, emote) {
     const grp = heroFor(char);
-    const fpv = env.viewMode && env.viewMode() === 'fpv';
-    if (fpv) {
-      // first person: the family stand in the world as real 3D models; the
-      // flat cutout is put away, and your own model is never drawn
-      grp.visible = false;
-      showModel(char, null, actor, actor.x, actor.y, true);
-      return;
-    }
-    hideModel(char);
+    const vm = env.viewMode && env.viewMode();
+    const use3D = vm === 'fpv' || vm === 'paper';
+    if (!use3D) hideModel(char);
     const sv = getSave();
     const ud = grp.userData;
     const cat = catInArms && catInArms(actor);
@@ -10249,7 +10245,11 @@ window.R3Factory = function (env) {
     layDown(grp, abed);
     if (ud.lastAbed !== abed) { ud.lastAbed = abed; ud.lastKey = null; }
     if (ud.lastSit !== sit) { ud.lastSit = sit; ud.lastKey = null; }   // repaint on sitting down
-    if (ud.lastKey === key2) { grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y)); grp.visible = true; return; }
+    if (ud.lastKey === key2) {
+      grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y));
+      if (use3D) { grp.visible = false; showModel(char, null, actor, actor.x, actor.y, true); return; }
+      grp.visible = true; return;
+    }
     ud.lastKey = key2;
     const anim2 = { look: actor.look, lean: actor.lean };   // where they are looking, and their lean
     paintActor(grp, (c2) => {
@@ -10262,23 +10262,25 @@ window.R3Factory = function (env) {
       }
     });
     grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y));   // up onto the mattress
+    if (use3D) {
+      grp.visible = false;
+      showModel(char, null, actor, actor.x, actor.y, true);
+      return;
+    }
     grp.visible = true;
   }
 
   function syncScribbleLike(name, x, y, t, skin, hat, visible, anim, sprite) {
     if (!dynamic[name]) dynamic[name] = paperActor(1.7, 2.1, 136, 168, 1.35, 0.4);
     const s = dynamic[name];
-    const fpv = env.viewMode && env.viewMode() === 'fpv';
-    if (fpv) {
+    const vm2 = env.viewMode && env.viewMode();
+    const use3D2 = vm2 === 'fpv' || vm2 === 'paper';
+    if (!use3D2) hideModel('m_' + name);
+    if (!visible) {
       s.visible = false;
-      const sprId = (sprite || name).replace(/_.*/, '');
-      const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
-      showModel('m_' + name, builder, { char: '_npc' }, x, y, visible);
+      if (use3D2) showModel('m_' + name, null, { char: '_npc' }, x, y, false);
       return;
     }
-    hideModel('m_' + name);
-    s.visible = visible;
-    if (!visible) return;
     const abed2 = !!(anim && anim.inBed);
     layDown(s, abed2);
     s.position.set(U(x), abed2 ? BLANKET_TOP : 0, U(y));
@@ -10290,10 +10292,24 @@ window.R3Factory = function (env) {
     if (s.userData.lastAbed !== abed2) { s.userData.lastAbed = abed2; s.userData.lastKey = null; }
     if (s.userData.lastSit !== sit2) { s.userData.lastSit = sit2; s.userData.lastKey = null; }
     if (s.userData.lastHold !== hold2) { s.userData.lastHold = hold2; s.userData.lastKey = null; }
-    if (s.userData.lastKey === key2) return;
+    if (s.userData.lastKey === key2) {
+      if (use3D2) {
+        s.visible = false;
+        const sprId = (sprite || name).replace(/_.*/, '');
+        const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
+        showModel('m_' + name, builder, { char: '_npc' }, x, y, true);
+      } else { s.visible = true; }
+      return;
+    }
     s.userData.lastKey = key2;
     s.userData.lastFace = (anim && anim.emote) || null;   // what was painted on, for tests
     paintActor(s, (c2) => drawNPCSprite(c2, sprite || 'scribble', 0, 0, t, Object.assign({ skin, hat }, anim || {})));
+    if (use3D2) {
+      s.visible = false;
+      const sprId = (sprite || name).replace(/_.*/, '');
+      const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
+      showModel('m_' + name, builder, { char: '_npc' }, x, y, true);
+    } else { s.visible = true; }
   }
 
   function npcFig(id) { // for tag/hide/ceremony stand-ins outside level npcs
@@ -10619,7 +10635,9 @@ window.R3Factory = function (env) {
   function syncWorld(dt, sv, cam) {
     if (G.levelId !== L.id) R.setLevel();
     curCam = cam;   // models turn to face whichever pane's camera
-    const fpvW = !!(env.viewMode && env.viewMode() === 'fpv');
+    const vmW = env.viewMode && env.viewMode();
+    const fpvW = vmW === 'fpv';
+    const use3DW = fpvW || vmW === 'paper';   // 3D character models in both views
     // the interior roof is only there in first person — a top-down camera
     // would be looking straight at the underside of it
     if (L.ceiling) L.ceiling.visible = fpvW;
@@ -10798,15 +10816,15 @@ window.R3Factory = function (env) {
         !((G.tag && G.tag.active && id === 'ripple') || (G.hide && G.hide.active && id === 'benny') ||
         (id === 'limey' && sv.flags.limeyJoined));
       fig.position.y = Math.sin(G.t * 2 + fig.position.x) * 0.03;
-      // first person: the townsfolk stand as 3D models; the cutout is put away
-      if (fpvW) { fig.visible = false; showNpcModel(id, id, fig, want); }
+      // 3D views: the townsfolk stand as 3D models; the cutout is put away
+      if (use3DW) { fig.visible = false; showNpcModel(id, id, fig, want); }
       else { fig.visible = want; hideModel('npc_' + id); }
     }
     // tag Ripple on the run
     const tagFig = npcFig('ripple');
     const tagWant = !!(G.tag && G.tag.active && G.tag.lvl === G.levelId);
     if (tagWant) tagFig.position.set(U(G.tag.x), 0, U(G.tag.y));
-    if (fpvW) { tagFig.visible = false; showNpcModel('tag_ripple', 'ripple', tagFig, tagWant); }
+    if (use3DW) { tagFig.visible = false; showNpcModel('tag_ripple', 'ripple', tagFig, tagWant); }
     else { tagFig.visible = tagWant; hideModel('npc_tag_ripple'); }
     // hiding Benny
     const hideFig = npcFig('benny');
@@ -10815,7 +10833,7 @@ window.R3Factory = function (env) {
       const [hc, hr] = G.level.hideSpots[G.hide.spot];
       hideFig.position.set(hc + 0.5, 0, hr + 1);
     }
-    if (fpvW) { hideFig.visible = false; showNpcModel('hide_benny', 'benny', hideFig, hideWant); }
+    if (use3DW) { hideFig.visible = false; showNpcModel('hide_benny', 'benny', hideFig, hideWant); }
     else { hideFig.visible = hideWant; hideModel('npc_hide_benny'); }
     // plaza ceremony line
     /* The plaza ceremony line. These are stand-ins, put out to fill a square
@@ -10833,7 +10851,7 @@ window.R3Factory = function (env) {
         const ce = G.level.ceremony;
         fig.position.set(ce.col - 12 + i * 3 + 0.5, 0, ce.row - 3);
       }
-      if (fpvW) { fig.visible = false; showNpcModel('line_' + id, id, fig, want); }
+      if (use3DW) { fig.visible = false; showNpcModel('line_' + id, id, fig, want); }
       else { fig.visible = want; hideModel('npc_line_' + id); }
     });
     // dig marker
@@ -11306,7 +11324,8 @@ window.R3Factory = function (env) {
      drawn over a wall and a head buried in one look much the same. */
   R.paperPose = function (name) {
     const grp = dynamic[name];
-    if (!grp || !grp.visible || !grp.userData.mesh) return null;
+    const has3D = MODELS[name] && MODELS[name].visible;
+    if (!grp || (!grp.visible && !has3D) || !grp.userData.mesh) return null;
     const ud = grp.userData, m = ud.mesh;
     const d = ud.c2.getImageData(0, 0, ud.texW, ud.texH).data;
     let top = -1, bot = -1, left = ud.texW, right = -1;
@@ -11573,7 +11592,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v181 · all NPCs as 3D models";
+const GAME_VERSION = "v182 · 3D models in paper view";
 
 /* ---------------- state ---------------- */
 const G = {
