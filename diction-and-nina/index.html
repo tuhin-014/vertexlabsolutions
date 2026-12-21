@@ -8666,8 +8666,7 @@ window.R3Factory = function (env) {
      (P) is the one the camera lives inside, so its own model is hidden; in
      top-down paper view everybody is visible. */
   function showModel(name, builder, actor, x, y, visible) {
-    const fpv3 = !!(env.viewMode && env.viewMode() === 'fpv');
-    if (!visible || (fpv3 && actor === P)) { hideModel(name); return; }
+    if (!visible || actor === P) { hideModel(name); return; }
     const m = charModel(name, builder);
     m.visible = true;
     m.position.set(U(x), 0, U(y));
@@ -10226,8 +10225,13 @@ window.R3Factory = function (env) {
   function syncHero(char, actor, emote) {
     const grp = heroFor(char);
     const vm = env.viewMode && env.viewMode();
-    const use3D = vm === 'fpv' || vm === 'paper';
-    if (!use3D) hideModel(char);
+    const use3D = vm === 'fpv';
+    if (use3D) {
+      grp.visible = false;
+      showModel(char, null, actor, actor.x, actor.y, true);
+      return;
+    }
+    hideModel(char);
     const sv = getSave();
     const ud = grp.userData;
     const cat = catInArms && catInArms(actor);
@@ -10245,11 +10249,7 @@ window.R3Factory = function (env) {
     layDown(grp, abed);
     if (ud.lastAbed !== abed) { ud.lastAbed = abed; ud.lastKey = null; }
     if (ud.lastSit !== sit) { ud.lastSit = sit; ud.lastKey = null; }   // repaint on sitting down
-    if (ud.lastKey === key2) {
-      grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y));
-      if (use3D) { grp.visible = false; showModel(char, null, actor, actor.x, actor.y, true); return; }
-      grp.visible = true; return;
-    }
+    if (ud.lastKey === key2) { grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y)); grp.visible = true; return; }
     ud.lastKey = key2;
     const anim2 = { look: actor.look, lean: actor.lean };   // where they are looking, and their lean
     paintActor(grp, (c2) => {
@@ -10262,11 +10262,6 @@ window.R3Factory = function (env) {
       }
     });
     grp.position.set(U(actor.x), abed ? BLANKET_TOP : 0, U(actor.y));   // up onto the mattress
-    if (use3D) {
-      grp.visible = false;
-      showModel(char, null, actor, actor.x, actor.y, true);
-      return;
-    }
     grp.visible = true;
   }
 
@@ -10274,13 +10269,17 @@ window.R3Factory = function (env) {
     if (!dynamic[name]) dynamic[name] = paperActor(1.7, 2.1, 136, 168, 1.35, 0.4);
     const s = dynamic[name];
     const vm2 = env.viewMode && env.viewMode();
-    const use3D2 = vm2 === 'fpv' || vm2 === 'paper';
-    if (!use3D2) hideModel('m_' + name);
-    if (!visible) {
+    const use3D2 = vm2 === 'fpv';
+    if (use3D2) {
       s.visible = false;
-      if (use3D2) showModel('m_' + name, null, { char: '_npc' }, x, y, false);
+      const sprId = (sprite || name).replace(/_.*/, '');
+      const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
+      showModel('m_' + name, builder, { char: '_npc' }, x, y, visible);
       return;
     }
+    hideModel('m_' + name);
+    s.visible = visible;
+    if (!visible) return;
     const abed2 = !!(anim && anim.inBed);
     layDown(s, abed2);
     s.position.set(U(x), abed2 ? BLANKET_TOP : 0, U(y));
@@ -10292,24 +10291,10 @@ window.R3Factory = function (env) {
     if (s.userData.lastAbed !== abed2) { s.userData.lastAbed = abed2; s.userData.lastKey = null; }
     if (s.userData.lastSit !== sit2) { s.userData.lastSit = sit2; s.userData.lastKey = null; }
     if (s.userData.lastHold !== hold2) { s.userData.lastHold = hold2; s.userData.lastKey = null; }
-    if (s.userData.lastKey === key2) {
-      if (use3D2) {
-        s.visible = false;
-        const sprId = (sprite || name).replace(/_.*/, '');
-        const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
-        showModel('m_' + name, builder, { char: '_npc' }, x, y, true);
-      } else { s.visible = true; }
-      return;
-    }
+    if (s.userData.lastKey === key2) return;
     s.userData.lastKey = key2;
     s.userData.lastFace = (anim && anim.emote) || null;   // what was painted on, for tests
     paintActor(s, (c2) => drawNPCSprite(c2, sprite || 'scribble', 0, 0, t, Object.assign({ skin, hat }, anim || {})));
-    if (use3D2) {
-      s.visible = false;
-      const sprId = (sprite || name).replace(/_.*/, '');
-      const builder = MDL_BUILD[sprId] || (() => mdlGeneric(skin));
-      showModel('m_' + name, builder, { char: '_npc' }, x, y, true);
-    } else { s.visible = true; }
   }
 
   function npcFig(id) { // for tag/hide/ceremony stand-ins outside level npcs
@@ -10637,7 +10622,7 @@ window.R3Factory = function (env) {
     curCam = cam;   // models turn to face whichever pane's camera
     const vmW = env.viewMode && env.viewMode();
     const fpvW = vmW === 'fpv';
-    const use3DW = fpvW || vmW === 'paper';   // 3D character models in both views
+    const use3DW = fpvW;   // 3D character models in first person only
     // the interior roof is only there in first person — a top-down camera
     // would be looking straight at the underside of it
     if (L.ceiling) L.ceiling.visible = fpvW;
@@ -11324,8 +11309,7 @@ window.R3Factory = function (env) {
      drawn over a wall and a head buried in one look much the same. */
   R.paperPose = function (name) {
     const grp = dynamic[name];
-    const has3D = MODELS[name] && MODELS[name].visible;
-    if (!grp || (!grp.visible && !has3D) || !grp.userData.mesh) return null;
+    if (!grp || !grp.visible || !grp.userData.mesh) return null;
     const ud = grp.userData, m = ud.mesh;
     const d = ud.c2.getImageData(0, 0, ud.texW, ud.texH).data;
     let top = -1, bot = -1, left = ud.texW, right = -1;
@@ -11592,7 +11576,7 @@ const SPEED = 3.6;
 const DT_MOVE_MAX = 0.12;            // a frame longer than this is a stall, not a frame
 function frameK() { return (G.dtMove || 1 / 60) * 60; }
 const SAVE_KEY = 'dictionNinaSave-v2';
-const GAME_VERSION = "v182 · 3D models in paper view";
+const GAME_VERSION = "v183 · revert paper-view 3D";
 
 /* ---------------- state ---------------- */
 const G = {
